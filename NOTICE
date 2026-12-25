@@ -27,6 +27,12 @@ here that is Terracotta's AGPL-3.0.
                                                      libmobileglues.dylib)
     LWJGL                            BSD-3-Clause   3.3.3 and 3.4.1 stacks
     OpenJDK (Temurin)                GPL-2.0 + CE   bundled JRE
+    JNA 5.19.1                       Apache-2.0     libjnidispatch, for 26.4+
+                                                    (Scripts/build-jna.sh)
+    libffi 3.4.4                     MIT            inside libjnidispatch
+    shaderc v2026.3, with            Apache-2.0,    libshaderc_spv, for 26.4+
+    SPIRV-Tools and glslang          BSD-3-Clause,  (Scripts/build-shaderc.sh)
+                                     MIT
 
 GPL-3.0 code may be combined into an AGPL-3.0 work -- GPLv3 section 13 permits
 exactly this -- and the result must be distributed under AGPL-3.0. That is what

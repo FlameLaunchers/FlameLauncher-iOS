@@ -22,7 +22,7 @@ they run. A real OpenJDK boots inside the app process — this is not an emulato
 
 | | |
 |---|---|
-| **Vanilla** | 1.7 through **26.3** |
+| **Vanilla** | 1.7 through **26.4.1** |
 | **Mod loaders** | Fabric · Forge · NeoForge · Quilt |
 | **Mods and modpacks** | Search and install straight from CurseForge and Modrinth |
 | **Dependencies** | Required mods are **installed alongside automatically** |
@@ -108,7 +108,7 @@ The most comfortable path where TrollStore isn't available. A computer is needed
 
 **From then on**
 
-5. Opening FlameLauncher briefly switches to StikDebug and **returns automatically**
+5. Starting a game briefly switches to StikDebug and **returns automatically**
 
 The launcher sends the JIT script along with the request, so there is nothing to pick
 inside StikDebug. The computer is not needed again after step 3.

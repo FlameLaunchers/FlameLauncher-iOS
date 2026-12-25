@@ -15,7 +15,7 @@ settings:
     ARCHS: arm64
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     # 개인 Apple ID 팀. AltStore 가 갱신을 맡을 수 있고, 사이드로드 서명과 일관된다.
     DEVELOPMENT_TEAM: H3YJYXT6VK
     CODE_SIGN_STYLE: Automatic
@@ -130,6 +130,7 @@ targets:
         CFBundleDisplayName: FlameLauncher
         UIAppFonts: [Galmuri11.ttf, Galmuri11-Bold.ttf, Galmuri9.ttf]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         # ⚠️ 없으면 iOS 27 이 앱을 띄우지 않는다(FlameSceneDelegate 주석 참고).
         UIApplicationSceneManifest:
