@@ -49,23 +49,43 @@ struct GameLauncher {
     ///
     /// 판단 근거는 버전 JSON 의 라이브러리 목록이다 — 추측하지 않는다.
     static func needsLwjgl34(instanceDir: URL, mcVersion: String) -> Bool {
+        // "org.lwjgl:lwjgl:3.4.1" / "…:3.4.1:natives-macos"
+        requiresLibrary("org.lwjgl:lwjgl:", atLeast: (3, 4), instanceDir: instanceDir, mcVersion: mcVersion)
+    }
+
+    /// 마인크래프트 26.4 이상인가. 26.4 는 부팅에 필요한 것이 셋 늘었다:
+    ///
+    ///  1) `NativeLibrariesBootstrap.loadJNA()` 가 부팅 첫 단계에서 JNA 를 **무조건** 연다.
+    ///     알려주지 않으면 JNA 는 자기 jar 의 macOS 용 파일을 풀어서 열다 죽는다:
+    ///         UnsatisfiedLinkError: … incompatible platform (have 'macOS', need 'iOS')
+    ///  2) 셰이더마다 SPIR-V 를 검증한다. 기존 libshaderc 에는 그 C API 가 다 있지 않다:
+    ///         NullPointerException: A required function is missing: spvSoftwareVersionString
+    ///  3) 그래픽 API "기본값"이 OpenGL → **Vulkan** 으로 바뀌었다(GameOptions.sync 참고).
+    ///
+    /// ⚠️ 26.3 이하에는 켜지 않는다. 그쪽은 지금 구성으로 도는 것이 검증돼 있고, 더 오래된 JNA 는
+    ///    네이티브 버전이 달라 "incompatible JNA native library" Error 로 바뀌기만 한다.
+    ///
+    /// 버전 이름은 스냅샷에서 틀리므로 JNA 버전으로 본다: 26.3 = 5.17.0, 26.4 = "5.19.1-mojang".
+    static func isMinecraft264OrLater(instanceDir: URL, mcVersion: String) -> Bool {
+        requiresLibrary("net.java.dev.jna:jna:", atLeast: (5, 19), instanceDir: instanceDir, mcVersion: mcVersion)
+    }
+
+    /// 버전 JSON 의 라이브러리 목록에 `prefix` 라이브러리가 그 버전 이상으로 들어 있는가.
+    private static func requiresLibrary(_ prefix: String, atLeast minimum: (Int, Int),
+                                        instanceDir: URL, mcVersion: String) -> Bool {
         let file = instanceDir.appending(path: "versions/\(mcVersion)/\(mcVersion).json")
         guard let data = try? Data(contentsOf: file),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let libraries = root["libraries"] as? [[String: Any]]
         else { return false }
 
-        for library in libraries {
-            guard let name = library["name"] as? String,
-                  name.hasPrefix("org.lwjgl:lwjgl:") else { continue }
-            // "org.lwjgl:lwjgl:3.4.1" / "…:3.4.1:natives-macos"
+        return libraries.contains { library in
+            guard let name = library["name"] as? String, name.hasPrefix(prefix) else { return false }
             let parts = name.split(separator: ":")
-            guard parts.count >= 3 else { continue }
+            guard parts.count >= 3 else { return false }
             let version = parts[2].split(separator: ".").compactMap { Int($0) }
-            guard version.count >= 2 else { continue }
-            if version[0] > 3 || (version[0] == 3 && version[1] >= 4) { return true }
+            return version.count >= 2 && (version[0], version[1]) >= minimum
         }
-        return false
     }
 
     /// 이 버전을 돌리는 데 필요한 JRE 메이저 버전.
@@ -388,10 +408,11 @@ struct GameLauncher {
         let framebuffer = (w: Int(screenSize.width), h: Int(screenSize.height))
         let hudScale = JvmSettings.effectiveHudScale(settings.hudScale,
                                                      framebufferHeight: framebuffer.h)
+        let is264OrLater = Self.isMinecraft264OrLater(instanceDir: dir, mcVersion: meta.mcVersion)
         let optionsGuiScale = GameOptions.sync(
             file: dir.appending(path: "options.txt"),
             settings: settings, modCount: modCount, versionId: meta.mcVersion,
-            hudScale: hudScale
+            hudScale: hudScale, preferOpenGL: is264OrLater
         )
         // 핫바 터치 영역이 화면 핫바와 정확히 겹치려면 **마인크래프트가 실제로 쓰는**
         // 스케일이어야 한다. 예전에는 뷰가 스스로 어림했는데, 뷰 좌표(pt)로 320x240 을
@@ -455,6 +476,11 @@ struct GameLauncher {
             renderer: renderer,
             screenSize: (Int(screenSize.width), Int(screenSize.height))
         )
+        if is264OrLater {
+            argv.append("-Djna.boot.library.path=\(baseFrameworks)")   // libjnidispatch.dylib
+            // spvc 와 같은 이유로 절대경로다(JvmSettings 참고).
+            argv.append("-Dorg.lwjgl.shaderc.libname=\(baseFrameworks)/libshaderc_spv.dylib")
+        }
         argv.append("-DUIScreen.maximumFramesPerSecond=\(UIScreen.main.maximumFramesPerSecond)")
 
         // HUD 확대: 마인크래프트의 320x240 하한을 에이전트가 낮추도록 알려준다.

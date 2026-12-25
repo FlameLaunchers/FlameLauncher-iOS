@@ -61,7 +61,7 @@ enum GameOptions {
     @discardableResult
     static func sync(
         file: URL, settings: JvmSettings, modCount: Int, versionId: String,
-        hudScale: Int
+        hudScale: Int, preferOpenGL: Bool = false
     ) -> Int {
         var lines = (try? String(contentsOf: file, encoding: .utf8))?
             .components(separatedBy: .newlines)
@@ -122,6 +122,15 @@ enum GameOptions {
         //   GL 드라이버 + Zink(OSMesa) 조합에서 힙이 손상돼 렌더 스레드가 강제 종료된다.
         //   크래시 방지는 타협 불가라 사용자 설정 보존 대상에서 제외한다.
         if currentInt("mipmapLevels") != 0 { upsert("mipmapLevels", "0") }
+
+        // ── 26.4+ 그래픽 API: "기본값"을 OpenGL 로 ──
+        //   26.4 부터 "default" 가 Vulkan 을 먼저 고른다(26.3 까지는 OpenGL). 그대로 두면 런처에서
+        //   고른 렌더러(MobileGlues 등)가 무시되고, GL 만 쓰는 Iris 는 컨텍스트 없이 호출하다 죽는다.
+        //   사용자가 게임 안에서 Vulkan 을 직접 골랐으면 그 값은 지킨다.
+        let backendKey = "preferredGraphicsBackend"
+        if preferOpenGL, lines.first(where: { $0.hasPrefix("\(backendKey):") }) ?? "" != "\(backendKey):\"vulkan\"" {
+            upsert(backendKey, "\"opengl\"")
+        }
 
         // ── HUD 크기: 사용자가 정했으면 매 실행 강제 ──
         //   "자동"(0)은 손대지 않는다 — 게임 안에서 바꾼 값을 그대로 둔다.
