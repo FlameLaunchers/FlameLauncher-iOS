@@ -17,17 +17,18 @@ struct TerracottaView: View {
     private var playerName: String? { auth.username }
 
     var body: some View {
-        ScrollView {
+        PixelScreen(String(localized: "온라인 LAN")) {
+            ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 statusCard
 
                 if let failure = terracotta.failure {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(FlameColor.primary)
+                    PixelLabel(verbatim: failure, icon: .warning, size: 18)
+                        .font(.flame(size: 12))
+                        .foregroundStyle(FlameColor.red)
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .flameCard(fill: FlameColor.bgDark, radius: 10)
+                        .pixelBox(.notice)
                 }
 
                 switch terracotta.state {
@@ -39,10 +40,8 @@ struct TerracottaView: View {
                 limitationNote
             }
             .padding(Sizing.isTablet ? 20 : 14)
+            }
         }
-        .background(FlameColor.bgDark)
-        .navigationTitle(String(localized: "온라인 LAN"))
-        .navigationBarTitleDisplayMode(.inline)
         .task { terracotta.start() }
         .onDisappear { terracotta.pausePolling() }
     }
@@ -51,45 +50,34 @@ struct TerracottaView: View {
 
     private var statusCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: statusIcon)
-                .font(.system(size: 18))
-                .foregroundStyle(statusTint)
-                .frame(width: 24)
+            statusIcon.view(24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(statusTitle)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.flame(size: 15, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 Text(statusDetail)
-                    .font(.system(size: 12))
+                    .font(.flame(size: 12))
                     .foregroundStyle(FlameColor.textSub)
             }
             Spacer(minLength: 8)
             if terracotta.state.isBusy {
-                ProgressView().tint(FlameColor.primary)
+                PixelSpinner()
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgSurface, radius: 12)
+        .pixelBox(.panel)
     }
 
-    private var statusIcon: String {
+    private var statusIcon: PixelIcon {
         switch terracotta.state {
-        case .stopped:                    return "moon.zzz.fill"
-        case .waiting:                    return "dot.radiowaves.left.and.right"
-        case .hostScanning, .hostStarting: return "magnifyingglass"
-        case .hostOK:                     return "antenna.radiowaves.left.and.right"
-        case .guestConnecting, .guestStarting: return "arrow.triangle.2.circlepath"
-        case .guestOK:                    return "checkmark.circle.fill"
-        case .failed:                     return "exclamationmark.triangle.fill"
-        }
-    }
-
-    private var statusTint: Color {
-        switch terracotta.state {
-        case .hostOK, .guestOK: return .green
-        case .failed:           return FlameColor.primary
-        default:                return FlameColor.textSub
+        case .stopped:                         return .sleep
+        case .waiting:                         return .clock
+        case .hostScanning, .hostStarting:     return .search
+        case .hostOK:                          return .signal
+        case .guestConnecting, .guestStarting: return .recycle
+        case .guestOK:                         return .check
+        case .failed:                          return .warning
         }
     }
 
@@ -123,37 +111,34 @@ struct TerracottaView: View {
 
     private func hostPanel(room: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("방 코드").font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+            Text("방 코드").font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
             HStack(spacing: 10) {
                 Text(room)
-                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                    .font(.flame(size: 20, weight: .bold, design: .monospaced))
                     .foregroundStyle(FlameColor.textMain)
                     .textSelection(.enabled)
                 Spacer(minLength: 8)
                 Button {
                     UIPasteboard.general.string = room
                 } label: {
-                    Label("복사", systemImage: "doc.on.doc")
-                        .font(.system(size: 12, weight: .semibold))
+                    PixelLabel("복사", icon: .copy)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(FlameColor.primary)
+                .buttonStyle(PixelButtonStyle(role: .stone, height: 36, expand: false))
             }
             Button("방 닫기") { Task { await terracotta.reset() } }
-                .buttonStyle(FlameButtonStyle(height: 42, radius: 10))
-                .font(.system(size: 14, weight: .bold))
+                .buttonStyle(PixelButtonStyle(role: .danger))
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgSurface, radius: 12)
+        .pixelBox(.panel)
     }
 
     private func guestPanel(url: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("접속 주소").font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+            Text("접속 주소").font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
             HStack(spacing: 10) {
                 Text(url ?? "주소를 받는 중…")
-                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    .font(.flame(size: 16, weight: .bold, design: .monospaced))
                     .foregroundStyle(FlameColor.textMain)
                     .textSelection(.enabled)
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -162,20 +147,17 @@ struct TerracottaView: View {
                     Button {
                         UIPasteboard.general.string = url
                     } label: {
-                        Label("복사", systemImage: "doc.on.doc")
-                            .font(.system(size: 12, weight: .semibold))
+                        PixelLabel("복사", icon: .copy)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(FlameColor.primary)
+                    .buttonStyle(PixelButtonStyle(role: .stone, height: 36, expand: false))
                 }
             }
             Button("연결 끊기") { Task { await terracotta.reset() } }
-                .buttonStyle(FlameButtonStyle(height: 42, radius: 10))
-                .font(.system(size: 14, weight: .bold))
+                .buttonStyle(PixelButtonStyle(role: .danger))
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgSurface, radius: 12)
+        .pixelBox(.panel)
     }
 
     // MARK: - 조작
@@ -186,40 +168,38 @@ struct TerracottaView: View {
 
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("방 열기").font(.system(size: 13, weight: .bold))
+                Text("방 열기").font(.flame(size: 13, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 Text("게임에서 월드를 연 뒤 'LAN 에 공개'를 누르고, 아래 버튼을 눌러주세요.")
-                    .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
                 Button("방 열기") { Task { await terracotta.host(player: playerName) } }
-                    .buttonStyle(FlameButtonStyle(height: 44, radius: 10))
-                    .font(.system(size: 14, weight: .bold))
+                    .buttonStyle(PixelButtonStyle())
                     .disabled(disabled)
             }
 
-            Divider().overlay(FlameColor.bgBorder)
+            Rectangle().fill(FlameColor.bgBorder).frame(height: 2)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("방 참가").font(.system(size: 13, weight: .bold))
+                Text("방 참가").font(.flame(size: 13, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 TextField(String(localized: "방 코드"), text: $roomInput)
                     .focused($roomFocused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(size: 15, design: .monospaced))
+                    .font(.flame(size: 15, design: .monospaced))
                     .foregroundStyle(FlameColor.textMain)
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .flameCard(fill: FlameColor.bgDark, radius: 10)
+                    .pixelBox(.slot)
                     .submitLabel(.join)
                     .onSubmit(join)
                 Button("참가") { join() }
-                    .buttonStyle(FlameButtonStyle(height: 44, radius: 10))
-                    .font(.system(size: 14, weight: .bold))
+                    .buttonStyle(PixelButtonStyle())
                     .disabled(disabled || roomInput.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgSurface, radius: 12)
+        .pixelBox(.panel)
     }
 
     private func join() {
@@ -233,20 +213,20 @@ struct TerracottaView: View {
 
     private var limitationNote: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("iOS 에서의 제약", systemImage: "info.circle")
-                .font(.system(size: 12, weight: .semibold))
+            PixelLabel("iOS 에서의 제약", icon: .info)
+                .font(.flame(size: 12, weight: .semibold))
                 .foregroundStyle(FlameColor.textMain)
             Text("""
                 iOS 는 앱이 가상 네트워크 장치를 만드는 것을 허용하지 않습니다. \
                 그래서 **방을 여는 쪽은 그대로 동작**하지만, 참가할 때는 서버 목록에 \
                 자동으로 뜨지 않고 위에 나온 주소를 직접 입력해야 합니다.
                 """)
-                .font(.system(size: 11))
+                .font(.flame(size: 11))
                 .foregroundStyle(FlameColor.textSub)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgDark, radius: 10)
+        .pixelBox(.slot)
     }
 }

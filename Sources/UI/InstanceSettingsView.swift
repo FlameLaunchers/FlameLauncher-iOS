@@ -38,9 +38,7 @@ struct InstanceSettingsView: View {
     }
 
     var body: some View {
-        ZStack {
-            FlameColor.bgDark.ignoresSafeArea()
-
+        PixelScreen(String(localized: "인스턴스 설정")) {
             if let meta {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -54,33 +52,32 @@ struct InstanceSettingsView: View {
                     .padding(Sizing.isTablet ? 20 : 12)
                 }
             } else {
-                ProgressView().tint(FlameColor.primary)
+                PixelSpinner()
             }
         }
-        .navigationTitle(String(localized: "인스턴스 설정"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
         .onAppear(perform: reload)
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             handleImport(result)
         }
-        .alert("인스턴스 삭제", isPresented: $showDeleteConfirm) {
-            Button("삭제", role: .destructive) {
-                launcher.deleteInstance(instanceId)
-                dismiss()
-            }
-            Button("취소", role: .cancel) {}
-        } message: {
-            Text("이 인스턴스의 월드·모드·설정이 모두 지워집니다. 되돌릴 수 없어요.")
-        }
+        .pixelDialog(
+            Text("인스턴스 삭제"), isPresented: $showDeleteConfirm,
+            message: Text("이 인스턴스의 월드·모드·설정이 모두 지워집니다. 되돌릴 수 없어요."),
+            buttons: [
+                PixelDialogButton(title: "취소"),
+                PixelDialogButton(title: "삭제", role: .danger) {
+                    launcher.deleteInstance(instanceId)
+                    dismiss()
+                },
+            ]
+        )
         .overlay(alignment: .bottom) {
             if let toast {
                 Text(toast)
-                    .font(.system(size: 12))
+                    .font(.flame(size: 12))
                     .foregroundStyle(FlameColor.textMain)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .flameCard(radius: 10)
+                    .pixelBox(.panel)
                     .padding(.bottom, 24)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -94,32 +91,32 @@ struct InstanceSettingsView: View {
             InstanceIcon(meta: meta, size: 48)
             VStack(alignment: .leading, spacing: 4) {
                 Text(meta.name)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.flame(size: 17, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 Text("MC \(meta.mcVersion) · \(meta.loaderLabel)")
-                    .font(.system(size: 12)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 12)).foregroundStyle(FlameColor.textSub)
                 Text(folderSizeLabel(meta))
-                    .font(.system(size: 11)).foregroundStyle(FlameColor.textSub.opacity(0.7))
+                    .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub.opacity(0.7))
             }
             Spacer()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.panel)
     }
 
     private func rendererSection(_ meta: InstanceMeta) -> some View {
         card(title: String(localized: "렌더러"), note: String(localized: "이 인스턴스에만 적용됩니다. '전역 기본'이면 설정 화면의 값을 따릅니다.")) {
             VStack(spacing: 6) {
-                rendererRow(meta, nil, String(localized: "전역 기본"), String(localized: "런처 기본 렌더러를 따릅니다"))
+                rendererRow(meta, nil, .gear, String(localized: "전역 기본"), String(localized: "런처 기본 렌더러를 따릅니다"))
                 ForEach(Renderer.allCases) { r in
-                    rendererRow(meta, r, "\(r.emoji) \(r.displayName)", r.summary)
+                    rendererRow(meta, r, r.icon, r.displayName, r.summary)
                 }
             }
         }
     }
 
-    private func rendererRow(_ meta: InstanceMeta, _ renderer: Renderer?,
+    private func rendererRow(_ meta: InstanceMeta, _ renderer: Renderer?, _ icon: PixelIcon,
                              _ title: String, _ desc: String) -> some View {
         let selected = meta.rendererId == renderer?.rawValue
         return Button {
@@ -127,19 +124,20 @@ struct InstanceSettingsView: View {
             reload()
         } label: {
             HStack(alignment: .top, spacing: 10) {
+                icon.view(20)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 13, weight: .bold))
+                    Text(title).font(.flame(size: 13, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
-                    Text(desc).font(.system(size: 10))
+                    Text(desc).font(.flame(size: 10))
                         .foregroundStyle(FlameColor.textSub)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer()
-                if selected { Text("✓").foregroundStyle(FlameColor.primary).fontWeight(.bold) }
+                if selected { PixelIcon.check.view(14) }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .flameSelectableCard(selected: selected)
+            .pixelBox(.row(selected: selected))
         }
         .buttonStyle(.plain)
     }
@@ -147,27 +145,26 @@ struct InstanceSettingsView: View {
     /// 인스턴스별 해상도는 전역 설정을 그대로 쓴다 — 안드로이드도 같은 슬라이더를
     /// 두 곳에 뒀지만 값은 하나였다. 여기서 바꾸면 JVM 설정에도 그대로 반영된다.
     private var resolutionSection: some View {
-        card(title: String(localized: "🔍 렌더 해상도"),
+        card(title: String(localized: "렌더 해상도"),
              note: String(localized: "낮출수록 FPS가 오르고 화면은 약간 흐려집니다. HUD 크기는 배율에 ")
                  + String(localized: "비례하지 않으니(마인크래프트가 가상 화면을 최소 320x240 으로 잡습니다) ")
                  + String(localized: "HUD 수치가 가장 큰 배율을 고르세요.")) {
             HStack(spacing: 10) {
-                Slider(
+                PixelSlider(
                     value: Binding(get: { Double(resScale) }, set: { resScale = Int($0) }),
                     in: Double(JvmSettings.resScaleMin)...Double(JvmSettings.resScaleMax),
                     step: 5
                 )
-                .tint(FlameColor.primary)
 
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(resScale >= 100 ? "네이티브" : "\(resScale)%")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .font(.flame(size: 13, weight: .bold, design: .monospaced))
                         .foregroundStyle(FlameColor.primary)
                     Text("HUD \(hudPercent)%")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.flame(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(FlameColor.textSub)
                 }
-                .frame(width: 66, alignment: .trailing)
+                .frame(width: 76, alignment: .trailing)
             }
         }
         // 이 화면은 전역 설정과 같은 값을 만지므로 계산도 같게 한다.
@@ -183,25 +180,23 @@ struct InstanceSettingsView: View {
         card(title: String(localized: "설치된 모드 (\(mods.count)개)"), note: nil) {
             if mods.isEmpty {
                 Text("이 인스턴스에 설치된 모드가 없어요")
-                    .font(.system(size: 12)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 12)).foregroundStyle(FlameColor.textSub)
             } else {
                 VStack(spacing: 6) {
                     ForEach(mods) { mod in
                         HStack(spacing: 8) {
-                            Text(mod.enabled ? "🧩" : "💤")
+                            (mod.enabled ? PixelIcon.puzzle : .sleep).view(16)
                             Text(mod.displayName)
-                                .font(.system(size: 12))
+                                .font(.flame(size: 12))
                                 .foregroundStyle(mod.enabled ? FlameColor.textMain : FlameColor.textSub)
                                 .lineLimit(1)
                             Spacer()
                             Button(mod.enabled ? "끄기" : "켜기") { toggleMod(mod) }
-                                .font(.system(size: 11))
-                                .foregroundStyle(FlameColor.textSub)
-                            Button("🗑") { deleteMod(mod) }
-                                .font(.system(size: 11))
+                                .buttonStyle(PixelButtonStyle(role: .stone, height: 32, expand: false))
+                            PixelIconButton(icon: .trash, label: "삭제", side: 32) { deleteMod(mod) }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 8)
-                        .flameCard(fill: FlameColor.bgItem, radius: 8)
+                        .pixelBox(.slot)
                     }
                 }
             }
@@ -210,35 +205,29 @@ struct InstanceSettingsView: View {
 
     private func importSection(_ meta: InstanceMeta) -> some View {
         card(title: String(localized: "가져오기"), note: String(localized: "모드(.jar) · 리소스팩/맵(.zip) · 모드팩(.mrpack) 을 파일 앱에서 넣을 수 있어요.")) {
-            Button("📥 파일에서 가져오기") { showImporter = true }
-                .buttonStyle(FlameButtonStyle(height: 42))
-                .font(.system(size: 13, weight: .bold))
+            Button { showImporter = true } label: { PixelLabel("파일에서 가져오기", icon: .download) }
+                .buttonStyle(PixelButtonStyle(role: .stone))
         }
     }
 
     private var deleteSection: some View {
         Button("이 인스턴스 삭제") { showDeleteConfirm = true }
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(FlameColor.red)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .flameCard(fill: FlameColor.warnBg, stroke: FlameColor.red.opacity(0.4), radius: 12)
-            .flameTappable()
+            .buttonStyle(PixelButtonStyle(role: .danger, height: 46))
     }
 
     private func card<Content: View>(title: String, note: String?,
                                       @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.system(size: Sizing.isTablet ? 15 : 13, weight: .bold))
+            Text(title).font(.flame(size: Sizing.isTablet ? 15 : 13, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
             if let note {
-                Text(note).font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                Text(note).font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
             }
             content()
         }
         .padding(Sizing.pick(16, 12, 10))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.panel)
     }
 
     // MARK: - 동작

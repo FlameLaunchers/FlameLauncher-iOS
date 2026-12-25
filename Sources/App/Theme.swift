@@ -1,34 +1,26 @@
 import SwiftUI
 
-/// Android `presentation/ui/theme/Color.kt` 를 그대로 옮긴 팔레트.
-/// 값(0xAARRGGBB)은 안드로이드와 1:1로 맞춘다 — 두 플랫폼의 화면이 같은 색으로 보여야 한다.
+/// 색. 글자색은 마인크래프트 채팅 색(노랑·초록·빨강·하늘)에서 고른 순색이다 — 픽셀 글꼴은
+/// 획이 가늘어서 채도가 낮으면 어두운 판 위에서 안 읽힌다.
+///
+/// 상자·버튼의 색은 여기가 아니라 `PixelBox` 가 갖는다. 안드로이드 `Color.kt` 와 같은 값이다.
 enum FlameColor {
-    // ── 푸른 불꽃 팔레트 ──────────────────────────────────────────────────
-    // 불꽃은 뜨거울수록 푸르다 — 심지 쪽이 시안, 바깥이 짙은 청색이다.
-    // 그 온도 그라데이션을 그대로 역할에 대응시킨다:
-    //   accent(가장 뜨거움) → primary → light → dark(바깥 불꽃)
-    // 배경은 검정이 아니라 **푸른기 도는 검정**이라 불꽃색이 겉돌지 않는다.
-    static let orange       = hex(0x5AB8FF)   // (이름은 유지) 중간 톤 블루
-    static let bgDim        = hex(0x05080F, alpha: 0.6)
-    static let flame        = hex(0x2E9BFF)   // 포인트 컬러 (블루 플레임)
-    static let bgDark       = hex(0x05080F)   // 가장 어두운 배경 (푸른 검정)
-    static let bgSurface    = hex(0x0B1422)   // 카드 / 서피스 배경
-    static let bgBorder     = hex(0x1C2E47)   // 테두리
-    static let bgItem       = hex(0x08101B)   // 리스트 아이템
-    static let textMain     = hex(0xE8F2FF)   // 기본 텍스트 (쿨 화이트)
-    static let textSub      = hex(0x8CA2C0)   // 보조 텍스트 (쿨 그레이)
-    static let green        = hex(0x3DD68C)   // 성공
-    static let red          = hex(0xFF5F7E)   // 오류 (푸른 배경에서 잘 보이는 톤)
-    static let warnBg       = hex(0x2A1424)   // 경고 배경
+    static let textMain     = hex(0xFFFFFF)
+    static let textSub      = hex(0xB4B4B4)
+    static let primary      = hex(0xFFFF55)   // 강조 글자·값
+    static let light        = hex(0xFFFFA0)   // 눌린 버튼 글자
+    static let accent       = hex(0x55FFFF)
+    static let green        = hex(0x55FF55)
+    static let red          = hex(0xFF6B6B)
+    static let orange       = hex(0xFFAA00)
 
-    static let primary      = hex(0x2E9BFF)   // 메인 플레임 (핫 블루)
-    static let light        = hex(0x7CC9FF)   // 라이트 플레임
-    static let dark         = hex(0x0B4A8F)   // 다크 플레임 (딥 블루)
-    static let accent       = hex(0x22E0FF)   // 액센트 (시안 — 불꽃 심지)
+    static let bgDark       = hex(0x15100C)   // 화면이 그려지기 전 바탕
+    static let bgSurface    = hex(0x1E1E1E)   // 시스템 화면(사파리)의 막대
+    static let bgBorder     = hex(0x5C5C5C)   // 구분선
 
-    static let tagRelease   = hex(0x7CC9FF)
-    static let tagSnapshot  = hex(0xA78BFA)   // 스냅샷 (바이올렛)
-    static let tagOld       = hex(0x6D7F96)
+    static let tagRelease   = hex(0x55FF55)
+    static let tagSnapshot  = hex(0xFF9CFF)
+    static let tagOld       = hex(0xA0A0A0)
 
     static func hex(_ rgb: UInt32, alpha: Double = 1) -> Color {
         Color(
@@ -58,73 +50,5 @@ enum Sizing {
     static func pick<T>(_ tablet: T, _ phone: T, _ compact: T) -> T {
         if isTablet { return tablet }
         return isCompact ? compact : phone
-    }
-}
-
-// MARK: - 공통 스타일
-
-/// Compose 의 `background(BgSurface) + border(1.dp, BgBorder, RoundedCornerShape(r))` 조합.
-/// 이 조합이 안드로이드 UI 전반에서 카드/버튼/입력창까지 전부를 만들고 있어서 하나로 뽑았다.
-struct FlameCard: ViewModifier {
-    var fill: Color = FlameColor.bgSurface
-    var stroke: Color = FlameColor.bgBorder
-    var radius: CGFloat = 12
-    var lineWidth: CGFloat = 1
-
-    func body(content: Content) -> some View {
-        content
-            .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(stroke, lineWidth: lineWidth)
-            )
-    }
-}
-
-extension View {
-    /// 버튼 **바깥**에 붙인 여백·카드까지 눌리게 한다.
-    ///
-    /// ⚠️ SwiftUI 의 Button 은 **라벨 모양**으로만 히트 테스트한다. `.padding()` 이나
-    ///    `.flameCard()` 를 버튼 바깥에 걸면 보이는 넓이만 커지고 탭 영역은 글자 그대로 남는다.
-    ///    실제로 "이 인스턴스 삭제" 카드는 글자 양옆을 눌러도 아무 일도 일어나지 않았다.
-    ///    카드처럼 보이는 것은 카드 전체가 눌려야 한다.
-    func flameTappable() -> some View { contentShape(Rectangle()) }
-
-    func flameCard(
-        fill: Color = FlameColor.bgSurface,
-        stroke: Color = FlameColor.bgBorder,
-        radius: CGFloat = 12,
-        lineWidth: CGFloat = 1
-    ) -> some View {
-        modifier(FlameCard(fill: fill, stroke: stroke, radius: radius, lineWidth: lineWidth))
-    }
-
-    /// 선택 상태에 따라 채움/테두리를 바꾸는 카드(목록 항목·탭 전용).
-    func flameSelectableCard(selected: Bool, radius: CGFloat = 10) -> some View {
-        flameCard(
-            fill: selected ? FlameColor.dark : FlameColor.bgSurface,
-            stroke: selected ? FlameColor.primary : FlameColor.bgBorder,
-            radius: radius,
-            lineWidth: selected ? 1.5 : 1
-        )
-    }
-}
-
-/// 주황 채움 + 흰 글씨 + 비활성 시 테두리색 — 안드로이드의 Play/저장 버튼 스타일.
-struct FlameButtonStyle: ButtonStyle {
-    var height: CGFloat = 48
-    var radius: CGFloat = 10
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .foregroundStyle(.white)
-            .background(
-                isEnabled ? FlameColor.primary : FlameColor.bgBorder,
-                in: RoundedRectangle(cornerRadius: radius, style: .continuous)
-            )
-            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }

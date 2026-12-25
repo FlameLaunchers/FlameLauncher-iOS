@@ -12,20 +12,20 @@ struct KeyLayoutEditorView: View {
     @State private var selectedId: String?
     @State private var showAddSheet = false
     @State private var saved = false
+    @State private var confirmReset = false
 
     private var selected: KeyButton? { layout.first { $0.id == selectedId } }
 
     var body: some View {
+        PixelScreen(String(localized: "키 배치 편집")) {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                // 게임 화면을 흉내 낸 배경 — 버튼 위치를 실제와 같은 비율로 보게 한다.
-                LinearGradient(colors: [FlameColor.bgDark, Color.black],
-                               startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
+                Color.black.opacity(0.25)
+                    .contentShape(Rectangle())
                     .onTapGesture { selectedId = nil }
 
                 Text("버튼을 끌어서 배치하세요")
-                    .font(.system(size: 11))
+                    .font(.flame(size: 11))
                     .foregroundStyle(FlameColor.textSub.opacity(0.6))
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
 
@@ -39,46 +39,42 @@ struct KeyLayoutEditorView: View {
                     )
                 }
 
-                if let selected { inspector(selected).padding(12) }
-            }
-        }
-        .navigationTitle(String(localized: "키 배치 편집"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("＋ 키") { showAddSheet = true }
-                    .foregroundStyle(FlameColor.primary)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("저장") {
-                        KeyLayoutStore.save(layout)
-                        flashSaved()
-                    }
-                    Button("기본값으로 되돌리기", role: .destructive) {
-                        layout = KeyLayoutStore.reset()
-                        selectedId = nil
-                    }
-                } label: {
-                    Text("⋯").foregroundStyle(FlameColor.textMain)
+                // 고른 버튼을 가리지 않게 반대쪽 위에 띄운다.
+                if let selected {
+                    inspector(selected).padding(12)
+                        .frame(maxWidth: .infinity, alignment: selected.x < 0.5 ? .trailing : .leading)
                 }
             }
         }
+        } trailing: {
+            if saved {
+                PixelLabel("배치를 저장했어요", icon: .check)
+                    .font(.flame(size: 12)).foregroundStyle(FlameColor.green)
+            } else {
+                PixelIconButton(icon: .recycle, label: "기본값으로 되돌리기") { confirmReset = true }
+                PixelIconButton(icon: .plus, label: "키 추가") { showAddSheet = true }
+                Button("저장") {
+                    KeyLayoutStore.save(layout)
+                    flashSaved()
+                }
+                .buttonStyle(PixelButtonStyle(height: 36, expand: false))
+            }
+        }
+        .pixelDialog(
+            Text("기본값으로 되돌리기"), isPresented: $confirmReset,
+            message: Text("지금 배치가 지워지고 처음 배치로 돌아갑니다."),
+            buttons: [
+                PixelDialogButton(title: "취소"),
+                PixelDialogButton(title: "되돌리기", role: .danger) {
+                    layout = KeyLayoutStore.reset()
+                    selectedId = nil
+                },
+            ]
+        )
         .sheet(isPresented: $showAddSheet) {
             AddKeySheet { info in
                 showAddSheet = false
                 add(info)
-            }
-        }
-        .overlay(alignment: .top) {
-            if saved {
-                Text("✅ 배치를 저장했어요")
-                    .font(.system(size: 12))
-                    .foregroundStyle(FlameColor.primary)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .flameCard(radius: 10)
-                    .padding(.top, 8)
             }
         }
     }
@@ -87,8 +83,8 @@ struct KeyLayoutEditorView: View {
 
     private func inspector(_ button: KeyButton) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(String(localized: "\(button.label) 편집"))
-                .font(.system(size: 13, weight: .bold))
+            Text(String(localized: "\(button.displayName) 편집"))
+                .font(.flame(size: 13, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
 
             HStack(spacing: 8) {
@@ -98,32 +94,30 @@ struct KeyLayoutEditorView: View {
 
             HStack(spacing: 8) {
                 Button(button.isAccent ? "강조 해제" : "강조") { toggleAccent(button.id) }
-                    .font(.system(size: 12))
-                    .foregroundStyle(FlameColor.primary)
-                Spacer()
-                Button("삭제", role: .destructive) {
+                    .buttonStyle(PixelButtonStyle(role: .stone, height: 34))
+                Button("삭제") {
                     layout.removeAll { $0.id == button.id }
                     selectedId = nil
                 }
-                .font(.system(size: 12))
-                .foregroundStyle(FlameColor.red)
+                .buttonStyle(PixelButtonStyle(role: .danger, height: 34))
             }
         }
         .padding(12)
-        .frame(width: 240)
-        .flameCard(radius: 12)
+        .frame(width: 300)
+        .pixelBox(.panel)
+        .background(FlameColor.bgDark)
     }
 
     private func stepper(_ title: String, value: Double,
                          onChange: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 4) {
-            Text(title).font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
-            Button("−") { onChange(-8) }.buttonStyle(.bordered).tint(FlameColor.primary)
+            Text(title).font(.flame(size: 11)).foregroundStyle(FlameColor.textSub).lineLimit(1).fixedSize()
+            PixelIconButton(icon: .minus, label: "줄이기", side: 30) { onChange(-8) }
             Text("\(Int(value))")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.flame(size: 11, design: .monospaced))
                 .foregroundStyle(FlameColor.textMain)
                 .frame(width: 26)
-            Button("＋") { onChange(8) }.buttonStyle(.bordered).tint(FlameColor.primary)
+            PixelIconButton(icon: .plus, label: "키우기", side: 30) { onChange(8) }
         }
     }
 
@@ -181,25 +175,8 @@ private struct DraggableKey: View {
     var body: some View {
         let rect = KeyMetrics.rect(for: button, in: canvas)
 
-        Text(button.label)
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(.white)
-            .minimumScaleFactor(0.5)
-            .lineLimit(1)
-            .frame(width: rect.width, height: rect.height)
-            .background(
-                button.isAccent
-                    // ⚠️ 여기도 마젠타 RGB 가 박혀 있었다 — 인게임 버튼과 같은 색이어야
-                    //    편집 화면에서 본 대로 게임에 나온다.
-                    ? FlameColor.dark.opacity(0.85)
-                    : FlameColor.bgSurface.opacity(0.85),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(selected ? FlameColor.primary : Color.white.opacity(0.25),
-                            lineWidth: selected ? 3 : 2)
-            )
+        PixelKey(button: button, size: rect.size)
+            .overlay { if selected { Rectangle().strokeBorder(FlameColor.primary, lineWidth: 2) } }
             .position(x: rect.midX + dragOffset.width, y: rect.midY + dragOffset.height)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -218,31 +195,28 @@ private struct DraggableKey: View {
 
 private struct AddKeySheet: View {
     let onAdd: (GlfwKeyCatalog.KeyInfo) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FlameColor.bgDark.ignoresSafeArea()
+        PixelScreen(String(localized: "키 추가"), closes: true) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(GlfwKeyCatalog.grouped, id: \.0) { group, keys in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(group)
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.flame(size: 12, weight: .bold))
                                     .foregroundStyle(FlameColor.textSub)
                                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5),
                                           spacing: 8) {
                                     ForEach(keys) { key in
                                         Button { onAdd(key) } label: {
                                             Text(key.label)
-                                                .font(.system(size: 12, weight: .bold))
+                                                .font(.flame(size: 12, weight: .bold))
                                                 .foregroundStyle(FlameColor.textMain)
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.6)
                                                 .frame(maxWidth: .infinity)
                                                 .padding(.vertical, 12)
-                                                .flameCard(fill: FlameColor.bgItem, radius: 8)
+                                                .pixelBox(.stone(selected: false))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -252,15 +226,7 @@ private struct AddKeySheet: View {
                     }
                     .padding(16)
                 }
-            }
-            .navigationTitle(String(localized: "키 추가"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { dismiss() }.foregroundStyle(FlameColor.textSub)
-                }
-            }
         }
+        .presentationCornerRadius(0)
     }
 }

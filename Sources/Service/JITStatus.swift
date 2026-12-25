@@ -51,8 +51,9 @@ final class JITStatus {
                 return String(localized: "컴퓨터의 AltServer 와 같은 Wi-Fi 에 있어야 합니다. 찾는 중…")
             case .debugger:
                 return """
-                JIT 도우미로 자동 전환됐다가 곧 돌아옵니다. 별도 조작은 필요 없어요.
-                페어링 파일과 스크립트를 같이 보내므로 도우미에서 고를 것은 없습니다.
+                JIT 도우미(FlameJIT 또는 StikDebug)로 자동 전환됐다가 곧 돌아옵니다.
+                스크립트를 같이 보내므로 도우미에서 고를 것은 없습니다.
+                StikDebug 가 확인 창을 띄우면 허용해 주세요. 그냥 돌아왔다면 '다시 확인'을 누르세요.
                 """
             case .manual:
                 return """
@@ -122,6 +123,33 @@ final class JITStatus {
     /// 이때 진행하면 JVM 이 반드시 SIGBUS 로 죽으므로 실행을 **막는다**.
     private(set) var mayBeBlocked = false
 
+    /// JIT 는 켜졌는데 스크립트를 돌려 줄 디버거가 이미 떨어진 상태(iOS 26+ · TXM).
+    /// StikDebug 에서 스크립트 없이 켜면 이렇게 된다. 사용자는 분명히 켰으므로, 이유를
+    /// 말해 주지 않으면 "켰는데 안 켜졌다고 한다" 로만 보인다.
+    private(set) var debuggerLeft = false
+
+    /// 어떤 경로로 켤지 고른다. 기기 상태를 읽지 않는 순수 함수라 테스트에서 직접 부른다.
+    nonisolated static func pickMethod(
+        enabled: Bool, blocked: Bool, trollStore: Bool, debuggable: Bool,
+        flameJIT: Bool, stikDebug: Bool, altServer: Bool
+    ) -> Method {
+        if enabled { return .alreadyOn }
+        // 디버거는 붙었는데 실행 권한이 없다 — 기다려도 달라지지 않는다.
+        if blocked { return .blocked }
+
+        if trollStore { return .trollStore }
+        if !debuggable { return .impossible }
+        // ⚠️ 기기 안에서 끝나는 도구(FlameJIT · StikDebug)가 **AltServer 보다 먼저**다.
+        //    `altServer` 는 "AltServer 를 찾았다"가 아니라 "AltKit 이 번들에 있다"는 뜻이고,
+        //    배포본에는 AltKit 이 늘 들어 있다 — 즉 항상 true 다. 예전에는 FlameJIT 만 앞에
+        //    둬서, 페어링 파일을 못 넣은 사용자는 StikDebug 가 깔려 있어도 스크립트를
+        //    받지 못한 채 있지도 않은 AltServer 를 찾다가 멈췄다.
+        if flameJIT || stikDebug { return .debugger }
+        if altServer { return .altServer }
+        // 부를 도구가 없다 — 요청이 실패하면서 .manual 안내로 넘어간다(enable 참고).
+        return .debugger
+    }
+
     func refresh() {
         // ⚠️ CS_DEBUGGED 만 보고 "켜짐" 이라고 하면 안 된다. iOS 26.6 에서는 플래그가
         //    서 있어도 커널이 실행 권한을 내주지 않는다(실측) — 그대로 진행하면 JVM 이
@@ -132,27 +160,18 @@ final class JITStatus {
         mayBeBlocked = flagOn && !canExecute
         installType = FlameNativeInstallType()
         isDebuggable = FlameNativeIsDebuggable()
+        debuggerLeft = FlameNativeDebuggerLeft()
 
-        method = {
-            if isEnabled { return .alreadyOn }
-            // 디버거는 붙었는데 실행 권한이 없다 — 기다려도 달라지지 않는다.
-            if mayBeBlocked { return .blocked }
-
-            if FlameNativeHasTrollStoreJIT() { return .trollStore }
-            if !isDebuggable { return .impossible }
-            // ⚠️ 우리 도우미가 **AltServer 보다 먼저**다. 아이패드처럼 AltStore 가 깔린
-            //    기기에서는 AltServer 경로가 먼저 걸려 버리는데, 그건 컴퓨터가 같은
-            //    Wi-Fi 에 있어야 하고 iOS 18 에서는 JIT 를 못 켠다 — 실측: 그 상태로
-            //    "JIT 가 필요합니다" 화면에서 멈췄다. 도우미는 기기 안에서 끝난다.
-            if FlameNativeFlameJITAvailable() { return .debugger }
-            if FlameNativeAltServerAvailable() { return .altServer }
-            // ⚠️ 예전에는 여기서 바로 .manual 이었다 — 사용자가 StikDebug 를 열고 앱을
-            //    고르고 스크립트를 지정하는 걸 매번 손으로 해야 했다.
-            //    URL 스킴으로 부르면 그 과정이 통째로 사라진다.
-            return .debugger
-        }()
+        let stikDebug = FlameNativeStikDebugAvailable()
+        method = Self.pickMethod(
+            enabled: isEnabled, blocked: mayBeBlocked,
+            trollStore: FlameNativeHasTrollStoreJIT(), debuggable: isDebuggable,
+            flameJIT: FlameNativeFlameJITAvailable(), stikDebug: stikDebug,
+            altServer: FlameNativeAltServerAvailable()
+        )
 
         FlameNativeJITNote("refresh: 경로=\(method) 플래그=\(flagOn) 실행권한=\(canExecute) "
+                           + "디버거떨어짐=\(debuggerLeft) StikDebug=\(stikDebug) "
                            + "디버그가능=\(isDebuggable) 설치=\(installType)")
     }
 
@@ -212,22 +231,6 @@ final class JITStatus {
         }
     }
 
-    /// 런처가 뜰 때 **미리 한 번** 확보해 둔다.
-    ///
-    /// ⚠️ 예전에는 게임 부팅 시점에만 요청했다. 그런데 설치가 끝나면 곧바로 실행으로
-    ///    이어지기 때문에(installAndPlay), 다운로드가 막 끝난 순간 앱이 StikDebug 로
-    ///    튀어나갔다 — 설치 흐름 한가운데서 화면이 바뀌어 버린다.
-    ///    시작할 때 미리 켜 두면 실행 시점에는 이미 .alreadyOn 이라 아무 일도 안 일어난다.
-    ///
-    /// 자동으로 켤 수 없는 상태(수동·차단·불가)면 **아무것도 하지 않는다** —
-    /// 런처를 열자마자 설명 없는 팝업이 뜨는 게 더 나쁘다. 그건 실행할 때 게이트가 맡는다.
-    func prepareAtLaunch() async {
-        refresh()
-        guard !isEnabled, method == .debugger || method == .trollStore else { return }
-        // 30초 안에 안 붙으면 접는다. 실행할 때 게이트가 화면과 함께 다시 시도한다.
-        _ = await enable(deadline: .now.advanced(by: .seconds(30)))
-    }
-
     /// 사용자가 "다시 확인"을 눌렀을 때 — 자동 경로를 한 번 더 시도한다.
     func retry() async {
         refresh()
@@ -239,7 +242,8 @@ final class JITStatus {
         } else if method == .trollStore {
             _ = FlameNativeRequestTrollStoreJIT()
         } else if method == .debugger {
-            _ = FlameNativeRequestDebuggerJIT()
+            failureMessage = FlameNativeRequestDebuggerJIT()
+                ? nil : String(localized: "JIT 도구를 호출하지 못했습니다. StikDebug 를 직접 열어주세요.")
         }
         refresh()
     }

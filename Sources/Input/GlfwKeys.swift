@@ -221,9 +221,9 @@ enum GlfwKeyCatalog {
             KeyInfo(code: 47, label: "/", group: String(localized: "기호")),
             KeyInfo(code: 44, label: ",", group: String(localized: "기호")),
             KeyInfo(code: 46, label: ".", group: String(localized: "기호")),
-            KeyInfo(code: LauncherAction.softKeyboard, label: String(localized: "⌨️ 키보드"), group: String(localized: "런처")),
-            KeyInfo(code: LauncherAction.combatMode, label: String(localized: "⚔️ 전투"), group: String(localized: "런처")),
-            KeyInfo(code: LauncherAction.menu, label: String(localized: "☰ 메뉴"), group: String(localized: "런처")),
+            KeyInfo(code: LauncherAction.softKeyboard, label: String(localized: "키보드"), group: String(localized: "런처")),
+            KeyInfo(code: LauncherAction.combatMode, label: String(localized: "전투"), group: String(localized: "런처")),
+            KeyInfo(code: LauncherAction.menu, label: String(localized: "메뉴"), group: String(localized: "런처")),
         ]
         return out
     }()

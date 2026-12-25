@@ -11,12 +11,15 @@ struct JITGateView: View {
 
     var body: some View {
         ZStack {
-            FlameColor.bgDark.opacity(0.97).ignoresSafeArea()
+            PixelBackground()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     statusCard
+                    if jit.debuggerLeft {
+                        failureCard(String(localized: "JIT 는 켜졌지만 스크립트 없이 켜져서 디버거가 바로 떨어졌습니다. 이 기기는 게임이 뜰 때까지 스크립트가 붙어 있어야 합니다. '다시 확인'을 누르면 스크립트를 실어 다시 요청합니다."))
+                    }
                     if let failure = jit.failureMessage { failureCard(failure) }
                     diagnosticsCard
                     buttons
@@ -30,13 +33,13 @@ struct JITGateView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("⚡ JIT 가 필요합니다")
-                .font(.system(size: Sizing.isCompact ? 17 : 20, weight: .bold))
+            PixelLabel("JIT 가 필요합니다", icon: .bolt, size: 20)
+                .font(.flame(size: Sizing.isCompact ? 17 : 20, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
             // 왜 필요한지 한 줄로 — 이게 없으면 사용자는 "왜 이 화면이 뜨지"만 남는다.
             Text("iOS 는 앱이 실행 중에 코드를 만들지 못하게 막습니다. 자바는 그 방식으로 도는 언어라, "
                  + String(localized: "이 제한을 풀지 않으면 마인크래프트가 뜨지 않거나 5 FPS 도 안 나옵니다."))
-                .font(.system(size: Sizing.isCompact ? 11 : 13))
+                .font(.flame(size: Sizing.isCompact ? 11 : 13))
                 .foregroundStyle(FlameColor.textSub)
         }
     }
@@ -45,55 +48,55 @@ struct JITGateView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 if jit.isWorking {
-                    ProgressView().tint(FlameColor.primary)
+                    PixelSpinner()
                 } else {
-                    Text(jit.method == .impossible ? "🚫" : "⏳").font(.system(size: 20))
+                    (jit.method == .impossible ? PixelIcon.cross : .clock).view(22)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(jit.method.title)
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.flame(size: 14, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
                     Text("설치 유형: \(jit.installType)")
-                        .font(.system(size: 11))
+                        .font(.flame(size: 11))
                         .foregroundStyle(FlameColor.textSub)
                 }
                 Spacer()
             }
             Text(jit.method.detail)
-                .font(.system(size: 12))
+                .font(.flame(size: 12))
                 .foregroundStyle(FlameColor.textSub)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 14)
+        .pixelBox(.panel)
     }
 
     private func failureCard(_ message: String) -> some View {
-        Text("⚠️ \(message)")
-            .font(.system(size: 12))
+        PixelLabel(verbatim: message, icon: .warning, size: 18)
+            .font(.flame(size: 12))
             .foregroundStyle(FlameColor.red)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .flameCard(fill: FlameColor.warnBg, stroke: FlameColor.red.opacity(0.4), radius: 12)
+            .pixelBox(.notice)
     }
 
     private var diagnosticsCard: some View {
         DisclosureGroup {
             Text(jit.diagnostics)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.flame(size: 11, design: .monospaced))
                 .foregroundStyle(FlameColor.textSub)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)
         } label: {
             Text("진단 정보")
-                .font(.system(size: 12, weight: .bold))
+                .font(.flame(size: 12, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
         }
         .tint(FlameColor.primary)
         .padding(14)
-        .flameCard(fill: FlameColor.bgItem, radius: 12)
+        .pixelBox(.slot)
     }
 
     private var buttons: some View {
@@ -103,15 +106,16 @@ struct JITGateView: View {
                     Task { await jit.retry() }
                 } label: {
                     Text(jit.method == .altServer ? "AltServer 다시 찾기" : "다시 확인")
-                        .font(.system(size: 14, weight: .bold))
                 }
-                .buttonStyle(FlameButtonStyle(height: 46))
-                .disabled(jit.isWorking)
+                .buttonStyle(PixelButtonStyle(height: 46))
+                // ⚠️ 기다리는 동안에도 다시 보낼 수 있어야 한다. 예전에는 isWorking 이면 잠갔는데
+                //    그 값은 JIT 가 켜질 때까지 계속 true 라, StikDebug 의 확인 창을 놓치고
+                //    돌아온 사용자가 다시 요청할 방법이 없었다.
+                .disabled(jit.isWorking && jit.method == .altServer)
             }
 
             Button("돌아가기", action: onCancel)
-                .font(.system(size: 13))
-                .foregroundStyle(FlameColor.textSub)
+                .buttonStyle(PixelButtonStyle(role: .stone))
         }
     }
 }

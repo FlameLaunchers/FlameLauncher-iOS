@@ -33,15 +33,23 @@ enum PairingFile {
         return true
     }
 
+    enum ImportResult {
+        case imported
+        /// 파일을 **읽지 못했다**. 내용이 틀린 것과 구분해야 한다 — 멀쩡한 파일을 두고
+        /// "페어링 파일이 아닙니다" 라고 하면 사용자는 파일만 계속 다시 만든다.
+        case unreadable
+        case notPairing
+    }
+
     /// 사용자가 문서 선택기로 고른 파일을 받아들인다.
-    @discardableResult
-    static func importFile(at source: URL) -> Bool {
+    static func importFile(at source: URL) -> ImportResult {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: source), isPairing(data) else { return false }
+        guard let data = try? Data(contentsOf: source) else { return .unreadable }
+        guard isPairing(data) else { return .notPairing }
         write(data)
         Keychain.save(data, service: service, account: account)
-        return true
+        return .imported
     }
 
     // MARK: - 안쪽

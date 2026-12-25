@@ -8,59 +8,19 @@ import SwiftUI
 /// (PojavLauncher / Amethyst 도 같은 이유로 UIKit 구조다)
 @objc(FlameAppDelegate)
 final class FlameAppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
     /// 앱 전체를 가로로 고정한다. 화면 버튼 배치가 전부 가로 기준이라
     /// 세로에서는 겹치고, 게임도 가로로만 띄운다.
     static var orientationMask: UIInterfaceOrientationMask = .landscape
 
-    private let launcher = LauncherModel()
-
-    /// ⚠️ **없으면 앱이 죽는다.** URL 스킴을 선언해 두고(CFBundleURLTypes) 이 메서드가
-    ///    없으면, 누가 그 URL 을 열었을 때 UIKit 이 단언에 걸려 abort 한다:
-    ///      -[UIApplication _applicationOpenURLAction:payload:origin:] → NSAssertionHandler
-    ///    실측: FlameJIT 이 JIT 를 켜고 `flamelauncher://jit-done` 으로 돌아오는 순간
-    ///    런처가 SIGABRT 로 죽었다(JIT 는 멀쩡히 켜진 뒤였다).
-    func application(
-        _ app: UIApplication,
-        open url: URL,
-        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-    ) -> Bool {
-        guard url.scheme == "flamelauncher" else { return false }
-        if url.host == "jit-done" {
-            // 폴링(최대 0.5초 간격)을 기다릴 필요가 없다 — 바로 확인하고 화면을 넘긴다.
-            Task { @MainActor in JITStatus.shared.refresh() }
-        }
-        return true
-    }
+    static let launcher = LauncherModel()
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        let root = RootView()
-            .environment(launcher)
-            .environment(AuthStore.shared)
-            .preferredColorScheme(.dark)
-            .tint(FlameColor.primary)
-
-        let host = FlameHostingController(rootView: root)
-        host.overrideUserInterfaceStyle = .dark
-        host.view.backgroundColor = UIColor(FlameColor.bgDark)
-
-        // 씬 기하를 스스로 따라가는 창 — 레이아웃마다 확인한다(FlameWindow 설명 참고).
-        let window = FlameWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        self.window = window
-        // ⚠️ 이 시점의 UIScreen.main.bounds 는 아직 세로일 수 있다. 씬에 붙여 기하를
-        //    따라가게 한다 — 안 그러면 세로 프레임이 그대로 굳는다(OrientationLock 참고).
-        OrientationLock.attachToScene(window)
-        OrientationLock.watch(window)
-
         Task { @MainActor in
             await AuthStore.shared.restore()
-            await launcher.loadVersions()
+            await Self.launcher.loadVersions()
         }
         return true
     }
@@ -71,17 +31,59 @@ final class FlameAppDelegate: UIResponder, UIApplicationDelegate {
     ) -> UIInterfaceOrientationMask {
         Self.orientationMask
     }
+}
+
+/// 창을 만드는 곳. Info.plist 의 `UIApplicationSceneManifest` 가 이 이름을 가리킨다.
+///
+/// ⚠️ 씬 방식은 **필수**다. iOS 27 SDK(Xcode 27)로 빌드하면 iOS 27 이 씬을 안 쓰는 앱을
+///    띄우지 않고 끝낸다: "UIScene life cycle is required for apps built with this SDK."
+///    그전에는 앱 델리게이트가 `UIWindow(frame: UIScreen.main.bounds)` 를 직접 만들었다.
+@objc(FlameSceneDelegate)
+final class FlameSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    /// 씬이 끊겼다 다시 붙어도 **같은 창**을 쓴다. 새로 만들면 돌고 있는 게임(JVM 은
+    /// 프로세스당 하나)의 화면이 사라지고 런처 첫 화면으로 돌아가 버린다.
+    private static var mainWindow: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        if let existing = Self.mainWindow {
+            existing.windowScene = scene
+            existing.makeKeyAndVisible()
+            window = existing
+            return
+        }
+        let root = RootView()
+            .environment(FlameAppDelegate.launcher)
+            .environment(AuthStore.shared)
+            .preferredColorScheme(.dark)
+            .tint(FlameColor.primary)
+
+        let host = FlameHostingController(rootView: root)
+        host.overrideUserInterfaceStyle = .dark
+        host.view.backgroundColor = UIColor(FlameColor.bgDark)
+
+        let window = FlameWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        Self.mainWindow = window
+        OrientationLock.watch(window)
+    }
+
+    /// 씬 방식에서는 앱 델리게이트의 `application(_:open:)` 이 불리지 않는다 — URL 은 여기로 온다.
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        guard contexts.contains(where: { $0.url.scheme == "flamelauncher" && $0.url.host == "jit-done" })
+        else { return }
+        // 폴링(최대 0.5초 간격)을 기다릴 필요가 없다 — 바로 확인하고 화면을 넘긴다.
+        Task { @MainActor in JITStatus.shared.refresh() }
+    }
 
     /// 앱이 앞으로 돌아올 때마다 방향을 다시 건다.
-    ///
-    /// ⚠️ 플래그(`orientationMask`)만 들고 있으면 iOS 가 **다시 물어볼 때까지** 그대로다.
-    ///    JIT 도구(StikDebug)나 공유 시트를 다녀오면 돌아온 씬이 세로로 잡혀 있는 경우가
-    ///    있는데, 그땐 아무도 다시 묻지 않아서 세로인 채로 남는다 — 사용자가 겪던
-    ///    "중간중간 세로로 돌아간다"가 이것이다. 활성화될 때마다 한 번 더 요청해 창을 없앤다.
-    func applicationDidBecomeActive(_ application: UIApplication) {
+    func sceneDidBecomeActive(_ scene: UIScene) {
         OrientationLock.reassert()
-        // 창이 씬 기하를 놓쳤으면 여기서 되돌린다. 씬은 앱이 백그라운드를
-        // 다녀올 때 갱신되는데, 씬에 안 붙은 창은 그걸 따라가지 못한다.
         OrientationLock.attachToScene(window)
     }
 }

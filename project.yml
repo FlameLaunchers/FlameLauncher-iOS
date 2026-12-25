@@ -41,6 +41,11 @@ targets:
         CFBundleDisplayName: FlameJIT
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
+        # 런처가 가로 전용이라 여기도 맞춘다 — 넘어왔다 돌아갈 때 화면이 돌지 않는다.
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         # 런처가 부르는 스킴. 요청은 우리 번들 ID 에서 온 것만 받는다(JITRequestModel).
@@ -108,6 +113,9 @@ targets:
       # 처리하고 RX 영역을 대신 할당해 준다 (Amethyst-iOS, GPL-3.0).
       - path: Resources/UniversalJIT26.js
       - path: Resources/UniversalJIT26Extension.js
+      # 픽셀 글꼴(Galmuri, SIL OFL 1.1). 라이선스 전문이 글꼴과 같이 앱에 들어가야 한다.
+      - path: Resources/Fonts
+        buildPhase: resources
       # 영어·한국어 두 갈래. 키는 소스에 적힌 한국어 문구이고, 시스템 언어가 한국어가
       # 아니면 en 쪽(영어)이 쓰인다. 자세한 건 Localizable.strings 머리말 참고.
       - path: Resources/en.lproj/Localizable.strings
@@ -120,8 +128,16 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: FlameLauncher
+        UIAppFonts: [Galmuri11.ttf, Galmuri11-Bold.ttf, Galmuri9.ttf]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
+        # ⚠️ 없으면 iOS 27 이 앱을 띄우지 않는다(FlameSceneDelegate 주석 참고).
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+                UISceneDelegateClassName: FlameSceneDelegate
         # 앱 전체 가로 고정 — 화면 버튼 배치가 가로 기준이고 게임도 가로로만 뜬다.
         # ⚠️ 이게 없으면 아이패드에서 UISupportedInterfaceOrientations 가 **무시된다** —
         #    멀티태스킹 가능 앱은 네 방향을 전부 지원해야 하기 때문이다.

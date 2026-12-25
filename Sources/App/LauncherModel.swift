@@ -137,6 +137,7 @@ final class LauncherModel {
         var message: String
         /// 있으면 확인 버튼이 이 이름으로 바뀌고, 눌렀을 때 이걸 실행한다.
         var confirmTitle: String?
+        var cancelTitle = String(localized: "나중에")
         var confirm: (() -> Void)?
         /// 물러날 수 있어야 하는가(취소 버튼).
         var cancellable: Bool = false

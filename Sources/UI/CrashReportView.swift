@@ -30,14 +30,12 @@ struct CrashReportView: View {
     }
 
     var body: some View {
-        ZStack {
-            FlameColor.bgDark.ignoresSafeArea()
-
+        PixelScreen(String(localized: "크래시 리포트")) {
             if reports.isEmpty {
                 VStack(spacing: 8) {
-                    Text("🎉").font(.system(size: 40))
+                    PixelIcon.check.view(36)
                     Text("크래시 기록이 없어요")
-                        .font(.system(size: 13)).foregroundStyle(FlameColor.textSub)
+                        .font(.flame(size: 13)).foregroundStyle(FlameColor.textSub)
                 }
             } else {
                 ScrollView {
@@ -46,18 +44,18 @@ struct CrashReportView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(report.name)
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.flame(size: 12, weight: .bold))
                                         .foregroundStyle(FlameColor.textMain)
                                     Spacer()
                                     ShareLink(item: report.text) {
-                                        Text("공유").font(.system(size: 11))
+                                        Text("공유").font(.flame(size: 11))
                                             .foregroundStyle(FlameColor.primary)
                                     }
                                 }
 
                                 ForEach(Array(report.summary.enumerated()), id: \.offset) { _, line in
                                     Text(line)
-                                        .font(.system(size: 10, design: .monospaced))
+                                        .font(.flame(size: 10, design: .monospaced))
                                         .foregroundStyle(line.contains("Caused by")
                                                          ? FlameColor.red : FlameColor.textSub)
                                         .lineLimit(2)
@@ -67,34 +65,31 @@ struct CrashReportView: View {
                                     if expanded.contains(report.id) { expanded.remove(report.id) }
                                     else { expanded.insert(report.id) }
                                 }
-                                .font(.system(size: 11))
+                                .font(.flame(size: 11))
                                 .foregroundStyle(FlameColor.primary)
 
                                 if expanded.contains(report.id) {
                                     ScrollView {
                                         Text(report.text)
-                                            .font(.system(size: 9, design: .monospaced))
+                                            .font(.flame(size: 9, design: .monospaced))
                                             .foregroundStyle(FlameColor.textSub)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                     .frame(height: 260)
                                     .padding(8)
-                                    .flameCard(fill: FlameColor.bgDark, radius: 8)
+                                    .pixelBox(.slot)
                                 }
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .flameCard(radius: 12)
+                            .pixelBox(.panel)
                         }
                     }
                     .padding(14)
                 }
             }
         }
-        .navigationTitle(String(localized: "크래시 리포트"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
         .onAppear(perform: load)
     }
 

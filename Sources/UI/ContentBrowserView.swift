@@ -17,17 +17,12 @@ struct ContentBrowserView: View {
     @State private var searchTask: Task<Void, Never>?
 
     var body: some View {
-        ZStack {
-            FlameColor.bgDark.ignoresSafeArea()
-
+        PixelScreen(String(localized: "추가 콘텐츠")) {
             VStack(spacing: 0) {
                 filters
                 list
             }
         }
-        .navigationTitle(String(localized: "추가 콘텐츠"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
         .task { await search() }
         .onChange(of: source) { _, new in
             // 소스를 바꿨는데 그 소스에 없는 탭이면(Modrinth 의 맵) 되돌린다.
@@ -42,81 +37,93 @@ struct ContentBrowserView: View {
             scheduleSearch()
         }
         .onChange(of: query) { _, _ in scheduleSearch() }
-        .alert("⚠️ 주의", isPresented: $showCaution) {
-            Button("이해했습니다") {}
-            Button("다시 보지 않기") {
-                var s = AppSettingsStore.load()
-                s.neverShowCautionAgain = true
-                AppSettingsStore.save(s)
-            }
-        } message: {
-            Text("모드팩은 기기·렌더러 조합에 따라 제대로 동작하지 않을 수 있습니다.")
-        }
+        .pixelDialog(
+            Text("주의"), isPresented: $showCaution,
+            message: Text("모드팩은 기기·렌더러 조합에 따라 제대로 동작하지 않을 수 있습니다."),
+            buttons: [
+                PixelDialogButton(title: "다시 보지 않기") {
+                    var s = AppSettingsStore.load()
+                    s.neverShowCautionAgain = true
+                    AppSettingsStore.save(s)
+                },
+                PixelDialogButton(title: "이해했습니다", role: .primary),
+            ]
+        )
     }
 
     private var filters: some View {
         VStack(spacing: 8) {
-            Picker("소스", selection: $source) {
+            HStack(spacing: 6) {
                 ForEach(ContentSource.allCases) { s in
-                    Label {
-                        Text(s.label + (s == .curseforge && !CurseForgeAPI.isConfigured ? " (키 없음)" : ""))
-                    } icon: {
+                    choice(selected: source == s, action: { source = s }) {
                         Image(s == .curseforge ? "curseforge" : "modrinth")
-                            .resizable().scaledToFit()
+                            .resizable().scaledToFit().frame(width: 16, height: 16)
+                        Text(s.label + (s == .curseforge && !CurseForgeAPI.isConfigured ? " (키 없음)" : ""))
                     }
-                    .tag(s)
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .pickerStyle(.segmented)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(ContentType.tabs(for: source)) { t in
-                        let selected = type == t
-                        Button { type = t } label: {
-                            Text("\(t.emoji) \(t.label)")
-                                .font(.system(size: 12, weight: selected ? .bold : .regular))
-                                .foregroundStyle(selected ? .white : FlameColor.textSub)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .flameSelectableCard(selected: selected, radius: 8)
+                        choice(selected: type == t, action: { type = t }) {
+                            t.icon.view(14)
+                            Text(t.label)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
 
             HStack(spacing: 8) {
-                Text("🔎").font(.system(size: 14))
+                PixelIcon.search.view(16)
                 TextField(String(localized: "검색"), text: $query)
-                    .font(.system(size: 13))
+                    .font(.flame(size: 13))
                     .foregroundStyle(FlameColor.textMain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 if !query.isEmpty {
-                    Button { query = "" } label: { Text("✕").foregroundStyle(FlameColor.textSub) }
+                    Button { query = "" } label: { PixelIcon.cross.view(12) }.accessibilityLabel(Text("지우기"))
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .flameCard(fill: FlameColor.bgItem, radius: 10)
+            .pixelBox(.slot)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(FlameColor.bgSurface)
+        .background(.black.opacity(0.35))
+    }
+
+    private func choice<Label: View>(selected: Bool, action: @escaping () -> Void,
+                                     @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6, content: label)
+                .font(.flame(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .pixelShadow()
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .pixelBox(.stone(selected: selected))
+                .flameTappable()
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
     private var list: some View {
         if isLoading && items.isEmpty {
-            Spacer(); ProgressView().tint(FlameColor.primary); Spacer()
+            Spacer(); PixelSpinner(); Spacer()
         } else if items.isEmpty {
             Spacer()
             VStack(spacing: 6) {
-                Text(source == .curseforge && !CurseForgeAPI.isConfigured ? "🔑" : "🫥")
-                    .font(.system(size: 40))
+                (source == .curseforge && !CurseForgeAPI.isConfigured ? PixelIcon.key : .search).view(36)
                 Text(source == .curseforge && !CurseForgeAPI.isConfigured
                      ? String(localized: "CurseForge API 키가 없습니다. Info.plist 의 CURSEFORGE_API_KEY 를 채워주세요.")
                      : String(localized: "검색 결과가 없어요"))
-                    .font(.system(size: 13)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 13)).foregroundStyle(FlameColor.textSub)
                     .multilineTextAlignment(.center)
             }
             .padding(32)
@@ -165,31 +172,33 @@ struct ContentRow: View {
                 Image("anvil").resizable().scaledToFit().padding(8)
             }
             .frame(width: 48, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipped()
+            .padding(2 * PixelBox.unit)
+            .pixelBox(.slot)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.flame(size: 14, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                     .lineLimit(1)
                 Text(item.summary)
-                    .font(.system(size: 11))
+                    .font(.flame(size: 11))
                     .foregroundStyle(FlameColor.textSub)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 8) {
-                    Text("⬇ \(item.downloadsLabel)")
+                    PixelLabel(verbatim: item.downloadsLabel, icon: .download, size: 10)
                     if let author = item.author { Text("· \(author)").lineLimit(1) }
                 }
-                .font(.system(size: 10))
+                .font(.flame(size: 10))
                 .foregroundStyle(FlameColor.textSub.opacity(0.8))
             }
 
             Spacer()
-            Text("›").foregroundStyle(FlameColor.textSub)
+            PixelIcon.forward.view(12)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.row(selected: false))
     }
 }

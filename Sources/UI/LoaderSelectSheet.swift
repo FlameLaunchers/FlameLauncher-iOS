@@ -15,24 +15,13 @@ struct LoaderSelectSheet: View {
     @State private var isLoading = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FlameColor.bgDark.ignoresSafeArea()
-                if let loader { buildList(loader) } else { loaderList }
-            }
-            .navigationTitle(loader == nil ? "MC \(version.id)" : loader!.displayName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(loader == nil ? "닫기" : "뒤로") {
-                        if loader == nil { dismiss() } else { loader = nil; builds = [] }
-                    }
-                    .foregroundStyle(FlameColor.textSub)
-                }
-            }
+        // 첫 단계에서는 시트를 닫고, 빌드 목록에서는 로더 고르기로 돌아간다.
+        PixelScreen(loader == nil ? "MC \(version.id)" : loader!.displayName, closes: loader == nil,
+                    onBack: loader == nil ? nil : { loader = nil; builds = [] }) {
+            if let loader { buildList(loader) } else { loaderList }
         }
         .presentationDetents([.medium, .large])
+        .presentationCornerRadius(0)
     }
 
     private var loaderList: some View {
@@ -52,19 +41,19 @@ struct LoaderSelectSheet: View {
                                 .frame(width: 32, height: 32)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.displayName)
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(.flame(size: 15, weight: .bold))
                                     .foregroundStyle(FlameColor.textMain)
                                 Text(item.summary)
-                                    .font(.system(size: 11))
+                                    .font(.flame(size: 11))
                                     .foregroundStyle(FlameColor.textSub)
                                     .multilineTextAlignment(.leading)
                             }
                             Spacer()
-                            Text("›").foregroundStyle(FlameColor.textSub)
+                            PixelIcon.forward.view(12)
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .flameCard(radius: 12)
+                        .pixelBox(.row(selected: false))
                     }
                     .buttonStyle(.plain)
                 }
@@ -76,12 +65,12 @@ struct LoaderSelectSheet: View {
     @ViewBuilder
     private func buildList(_ loader: ModLoader) -> some View {
         if isLoading {
-            ProgressView().tint(FlameColor.primary)
+            PixelSpinner()
         } else if builds.isEmpty {
             VStack(spacing: 8) {
-                Text("😕").font(.system(size: 40))
+                PixelIcon.warning.view(36)
                 Text(String(localized: "MC \(version.id) 용 \(loader.displayName) 빌드가 없어요"))
-                    .font(.system(size: 13)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 13)).foregroundStyle(FlameColor.textSub)
                     .multilineTextAlignment(.center)
             }
             .padding(32)
@@ -92,24 +81,18 @@ struct LoaderSelectSheet: View {
                         Button { onLaunch(loader, build.version) } label: {
                             HStack {
                                 Text(build.version)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.flame(size: 13, weight: .medium))
                                     .foregroundStyle(FlameColor.textMain)
                                 if build.recommended {
-                                    Text("추천")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(FlameColor.primary)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(FlameColor.primary.opacity(0.15), in: Capsule())
+                                    PixelTag(text: Text("추천"), color: FlameColor.primary)
                                 } else if !build.stable {
-                                    Text("beta")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(FlameColor.tagSnapshot)
+                                    PixelTag(text: Text(verbatim: "beta"), color: FlameColor.tagSnapshot)
                                 }
                                 Spacer()
-                                Text("▶").font(.system(size: 12)).foregroundStyle(FlameColor.primary)
+                                PixelIcon.download.view(12)
                             }
                             .padding(.horizontal, 14).padding(.vertical, 11)
-                            .flameCard(radius: 10)
+                            .pixelBox(.row(selected: false))
                         }
                         .buttonStyle(.plain)
                     }

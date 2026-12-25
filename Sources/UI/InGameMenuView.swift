@@ -6,7 +6,8 @@ import SwiftUI
 ///  1) GUI(화면 버튼) 표시 토글
 ///  2) 핫바 터치 영역 크기 (Auto / 1~4)
 ///  3) 렌더 해상도 (게임 중에 바로 반영된다)
-///  4) 게임 종료
+///  4) 소리 출력 (내장 스피커 고정 여부)
+///  5) 게임 종료
 ///
 /// 온라인 LAN(Terracotta)도 여기 있다. 런처 왼쪽 메뉴가 아니라 **인게임 메뉴**에 둔 이유는
 /// 쓰는 순간이 게임 안이기 때문이다 — 월드를 열고 `ESC → LAN 에 공개` 를 누른 **다음에**
@@ -26,33 +27,26 @@ struct InGameMenuView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var dumped = false
+    @AppStorage(GameAudio.builtInOnlyKey) private var builtInOnly = true
     @State private var terracotta = Terracotta.shared
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                FlameColor.bgDark.ignoresSafeArea()
-
+            PixelScreen(String(localized: "인게임 설정"), closes: true) {
                 ScrollView {
                     VStack(spacing: 14) {
                         multiplayerCard
                         resolutionCard
+                        soundCard
                         diagnosticsCard
                         quitCard
                     }
                     .padding(Sizing.isCompact ? 12 : 20)
                 }
             }
-            .navigationTitle(String(localized: "인게임 설정"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { dismiss() }.foregroundStyle(FlameColor.textSub)
-                }
-            }
         }
         .presentationDetents([.medium, .large])
+        .presentationCornerRadius(0)
         // ⚠️ 가로 모드에서 iOS 기본 시트는 **폭이 고정된 카드**로 뜬다(양옆이 크게 남는다).
         //    게임 화면은 가로 고정이라 그 모양이 특히 어색해서, 화면 폭에 맞게 편다.
         .modifier(WidePresentation())
@@ -64,27 +58,22 @@ struct InGameMenuView: View {
             TerracottaView()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 17))
-                    .foregroundStyle(FlameColor.primary)
-                    .frame(width: 24)
+                PixelIcon.signal.view(20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("온라인 LAN")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.flame(size: 14, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
                     Text(multiplayerSubtitle)
-                        .font(.system(size: 11))
+                        .font(.flame(size: 11))
                         .foregroundStyle(FlameColor.textSub)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(FlameColor.textSub)
+                PixelIcon.forward.view(12)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .flameCard(fill: FlameColor.bgSurface, radius: 12)
+            .pixelBox(.panel)
         }
         .buttonStyle(.plain)
     }
@@ -103,54 +92,64 @@ struct InGameMenuView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("렌더 해상도")
-                    .font(.system(size: 14, weight: .bold)).foregroundStyle(FlameColor.textMain)
+                    .font(.flame(size: 14, weight: .bold)).foregroundStyle(FlameColor.textMain)
                 Spacer()
                 Text(resolutionPercent >= 100 ? "네이티브" : "\(resolutionPercent)%")
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .font(.flame(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(FlameColor.primary)
             }
             Text("낮출수록 프레임버퍼가 작아져 FPS가 오르고 메모리도 덜 씁니다 (화면은 약간 흐려집니다)")
-                .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
 
-            Slider(
+            PixelSlider(
                 value: Binding(get: { Double(resolutionPercent) },
                                set: { resolutionPercent = Int($0) }),
                 in: Double(JvmSettings.resScaleMin)...Double(JvmSettings.resScaleMax),
                 step: 5
             )
-            .tint(FlameColor.primary)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgItem, radius: 10)
+        .pixelBox(.panel)
+    }
+
+    private var soundCard: some View {
+        Toggle(isOn: $builtInOnly) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("내장 스피커로만 듣기")
+                    .font(.flame(size: 14, weight: .bold)).foregroundStyle(FlameColor.textMain)
+                Text("이어폰이나 블루투스가 연결돼 있어도 기기 스피커로 소리를 냅니다")
+                    .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
+            }
+        }
+        .toggleStyle(PixelToggleStyle())
+        .onChange(of: builtInOnly) { _, _ in GameAudio.shared.apply() }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pixelBox(.panel)
     }
 
     private var diagnosticsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("진단").font(.system(size: 14, weight: .bold))
+            Text("진단").font(.flame(size: 14, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
             Text("게임이 멈춘 것 같을 때 누르세요. 모든 자바 스레드가 지금 무엇을 하고 있는지 로그에 남습니다.")
-                .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
 
             Button("스레드 덤프 남기기") {
                 onDumpThreads()
                 dumped = true
             }
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(FlameColor.primary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .flameCard(fill: FlameColor.bgSurface, stroke: FlameColor.bgBorder, radius: 8)
-            .flameTappable()
+            .buttonStyle(PixelButtonStyle(role: .stone))
 
             if dumped {
-                Text("✅ latestlog.txt 에 남겼습니다")
-                    .font(.system(size: 11)).foregroundStyle(FlameColor.primary)
+                PixelLabel("latestlog.txt 에 남겼습니다", icon: .check, size: 12)
+                    .font(.flame(size: 11)).foregroundStyle(FlameColor.green)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(fill: FlameColor.bgItem, radius: 10)
+        .pixelBox(.panel)
     }
 
     private var quitCard: some View {
@@ -158,12 +157,7 @@ struct InGameMenuView: View {
         //    내리는 것이 같은 프레임에 겹치면 SwiftUI 가 둘 중 하나를 삼켜서
         //    "게임 종료를 눌러도 런처로 안 돌아가는" 증상이 난다. 정리는 부모가 한다.
         Button("게임 종료") { onQuit() }
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(FlameColor.red)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .flameCard(fill: FlameColor.warnBg, stroke: FlameColor.red.opacity(0.4), radius: 10)
-        .flameTappable()
+            .buttonStyle(PixelButtonStyle(role: .danger, height: 46))
     }
 }
 

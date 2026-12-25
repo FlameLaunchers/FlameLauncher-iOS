@@ -58,9 +58,8 @@ struct GameControlsView: View {
                         let rect = KeyMetrics.rect(for: button, in: size)
                         // 토글식 버튼(전투 모드·웅크리기)은 켜져 있는 동안 눌린 색으로 둔다 —
                         // 상태가 안 보이면 눌러도 안 바뀐 것처럼 느껴진다.
-                        KeyButtonView(button: button,
-                                      pressed: pressed.contains(button.id) || isLatched(button))
-                            .frame(width: rect.width, height: rect.height)
+                        PixelKey(button: button, size: rect.size,
+                                 pressed: pressed.contains(button.id) || isLatched(button))
                             .position(x: rect.midX, y: rect.midY)
                             .gesture(pressGesture(button))
                     }
@@ -101,26 +100,26 @@ struct GameControlsView: View {
                 //    (자바 OutOfMemoryError 가 아니라 로그가 그냥 끊긴다).
                 Text("· \(freeMemoryMb)MB")
                     .foregroundStyle(freeMemoryMb < 200 ? FlameColor.red
-                                     : freeMemoryMb < 400 ? .orange : .white)
+                                     : freeMemoryMb < 400 ? FlameColor.orange : .white)
             }
         }
-        .font(.system(size: 14, weight: .bold, design: .rounded))
+        .font(.flame(size: 12))
         .foregroundStyle(.white)
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(.black.opacity(0.55), in: Capsule())
+        .pixelShadow()
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(FlameColor.hex(0x505050, alpha: 0.55))
     }
 
     private var toggleButton: some View {
         Button { visible.toggle() } label: {
-            Text("🎮")
-                .font(.system(size: 18))
+            PixelIcon.gamepad.view(24)
                 .frame(width: 44, height: 44)
-                .background(FlameColor.bgSurface.opacity(0.85), in: Circle())
-                .overlay(Circle().stroke(FlameColor.bgBorder.opacity(0.7),
-                                         lineWidth: 2))
+                .pixelBox(.key(pressed: false, accent: false))
                 .opacity(visible ? 1 : 0.6)
+                .flameTappable()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text("화면 버튼 배치"))
     }
 
     // MARK: - 조이스틱
@@ -139,8 +138,8 @@ struct GameControlsView: View {
             fx = move.map(\.x).reduce(0, +) / Double(move.count)
             fy = move.map(\.y).reduce(0, +) / Double(move.count)
         }
-        // 스틱이 가장자리를 넘지 않게 반지름만큼 여유를 둔다.
-        let r = joystickRadius
+        // 가장자리에서 반지름 + 조금 띄운다(아래 끝에 붙이면 홈 막대와 겹친다).
+        let r = joystickRadius + 10
         return CGPoint(x: min(max(area.minX + fx * area.width, area.minX + r), area.maxX - r),
                        y: min(max(area.minY + fy * area.height, area.minY + r), area.maxY - r))
     }
@@ -214,37 +213,67 @@ struct GameControlsView: View {
 
 // MARK: - 버튼 한 개
 
-private struct KeyButtonView: View {
+/// 게임 화면과 배치 편집기가 **같이 쓰는** 버튼 그림. 따로 그리면 편집한 모양과 게임이 어긋난다.
+struct PixelKey: View {
     let button: KeyButton
-    let pressed: Bool
+    let size: CGSize
+    var pressed = false
 
     var body: some View {
-        Text(button.label)
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(.white)
-            .minimumScaleFactor(0.5)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(border, lineWidth: 2)
-            )
+        let short = min(size.width, size.height)
+        ZStack {
+            PixelBox(kind: .key(pressed: pressed, accent: button.isAccent))
+            if let icon = button.icon {
+                icon.view(short * 0.5).pixelShadow()
+            } else {
+                Text(button.label)
+                    .font(.flame(size: short >= 44 && button.label.count <= 2 ? 16 : 12, weight: .bold))
+                    .foregroundStyle(pressed ? FlameColor.light : .white)
+                    .pixelShadow()
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            // 그림만으로는 어느 키인지 모른다 — 아이템 개수 자리에 키 이름을 적는다.
+            if button.icon != nil, let name = button.keyName {
+                Text(name).font(.flame(size: 10)).foregroundStyle(.white).pixelShadow()
+                    .padding(.trailing, 6).padding(.bottom, 4)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .contentShape(Rectangle())
+        .accessibilityLabel(Text(button.displayName))
     }
+}
 
-    // ⚠️ 예전에는 안드로이드 Paint 값을 RGB 그대로 박아 뒀다(마젠타 계열). 그래서 팔레트를
-    //    푸른 불꽃으로 갈아엎어도 **인게임 버튼만 마젠타로 남았다.** 팔레트를 거치게 바꾼다.
-    private var fill: Color {
-        switch (button.isAccent, pressed) {
-        case (true, true):   return FlameColor.accent                    // 강조 + 눌림
-        case (true, false):  return FlameColor.dark.opacity(0.85)        // 강조
-        case (false, true):  return FlameColor.primary                   // 눌림
-        case (false, false): return FlameColor.bgSurface.opacity(0.85)   // 기본
+extension KeyButton {
+    /// 이름표 대신 그릴 그림. 저장된 배치에는 예전 이모지 이름표가 남아 있으므로 키 코드로 정한다.
+    var icon: PixelIcon? {
+        switch glfwCode {
+        case 32:                          return .jump
+        case GlfwKeys.leftShift:          return .sneak
+        case 341:                         return .sprint
+        case 69:                          return .chest     // E — 인벤토리
+        case 81:                          return .drop      // Q — 버리기
+        case 84:                          return .chat      // T
+        case 294:                         return .camera    // F5 — 시점
+        case LauncherAction.softKeyboard: return .keyboard
+        case LauncherAction.combatMode:   return .sword
+        case LauncherAction.menu:         return .menu
+        default:                          return nil
         }
     }
 
-    private var border: Color {
-        (button.isAccent ? FlameColor.light : FlameColor.bgBorder).opacity(0.7)
+    /// 그림 구석에 적을 키 이름(짧은 영문·숫자일 때만).
+    var keyName: String? {
+        label.count <= 2 && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? label : nil
+    }
+
+    /// 글로 부를 이름. 예전 이모지 이름표 대신 키 목록의 이름을 쓴다.
+    var displayName: String {
+        keyName ?? GlfwKeyCatalog.all.first { $0.code == glfwCode }?.label ?? label
     }
 }
 
@@ -256,44 +285,45 @@ struct JoystickState: Equatable {
     var isActive = false
 }
 
-/// WASD 를 대신하는 가상 스틱. knob 방향을 8방위로 양자화해 키 누름으로 바꾼다.
+/// WASD 를 대신하는 방향판. 손가락 방향을 8방위로 양자화해 키 누름으로 바꾼다.
+///
+/// 생김새는 십자 버튼이지만 **스틱처럼 끌어서** 쓴다 — 누른 채 옆 칸으로 미끄러지면 방향이 바뀐다.
 private struct JoystickPad: View {
     @Binding var state: JoystickState
     let center: CGPoint
     let radius: CGFloat
 
     private var deadZone: CGFloat { radius * 0.28 }
-    private var knobRadius: CGFloat { radius * 0.42 }
+    private var cell: CGFloat { radius * 2 / 3 }
+
+    /// 칸마다: 열, 행, 눌리는 키, 그림을 돌리는 횟수(90도).
+    private static let straight: [(x: Int, y: Int, keys: Set<Int>, turns: Int)] = [
+        (0, -1, [87], 0), (1, 0, [68], 1), (0, 1, [83], 2), (-1, 0, [65], 3),
+    ]
+    private static let corners: [(x: Int, y: Int, keys: Set<Int>, turns: Int)] = [
+        (-1, -1, [87, 65], 0), (1, -1, [87, 68], 1), (1, 1, [83, 68], 2), (-1, 1, [83, 65], 3),
+    ]
 
     var body: some View {
         ZStack {
-            Circle()
-                .fill(FlameColor.bgSurface.opacity(state.isActive ? 0.55 : 0.35))
-                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 2))
-                .frame(width: radius * 2, height: radius * 2)
-
-            // 방향 힌트
-            ForEach(Array(["W", "D", "S", "A"].enumerated()), id: \.offset) { index, label in
-                Text(label)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .offset(
-                        x: [0, radius - 12, 0, -(radius - 12)][index],
-                        y: [-(radius - 12), 0, radius - 12, 0][index]
-                    )
+            ForEach(Self.straight.indices, id: \.self) { arrow(Self.straight[$0], icon: .jump) }
+            // 대각선은 움직이는 동안에만 — 늘 띄우면 화면을 너무 가린다.
+            if !state.activeKeys.isEmpty {
+                ForEach(Self.corners.indices, id: \.self) { arrow(Self.corners[$0], icon: .diagonal) }
             }
-
-            Circle()
-                .fill(FlameColor.primary.opacity(state.isActive ? 0.95 : 0.6))
-                .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 2))
-                .frame(width: knobRadius * 2, height: knobRadius * 2)
-                .offset(x: state.knob.x, y: state.knob.y)
+            // 방향이 잡히면 눌린 칸이 곧 표시다 — 손잡이를 겹치면 화살표를 가린다.
+            if state.activeKeys.isEmpty {
+                PixelBox(kind: .key(pressed: state.isActive, accent: false))
+                    .frame(width: cell * 0.6, height: cell * 0.6)
+                    .offset(x: state.knob.x, y: state.knob.y)
+            }
         }
         .frame(width: radius * 2, height: radius * 2)
+        .contentShape(Rectangle())
         // ⚠️ 제스처는 `.position` **앞에** 붙여야 한다. 뒤에 붙이면 value.location 이
-        //    조이스틱 박스가 아니라 부모(화면 전체) 좌표로 들어와서, 좌하단에 있는
-        //    스틱 기준으로 dx·dy 가 항상 우하향이 된다 — 어느 쪽을 당겨도 S(뒤로)만
-        //    눌리고 노브도 가장자리에 붙어버린다.
+        //    방향판 상자가 아니라 부모(화면 전체) 좌표로 들어와서, 좌하단에 있는
+        //    방향판 기준으로 dx·dy 가 항상 우하향이 된다 — 어느 쪽을 당겨도 S(뒤로)만
+        //    눌리고 손잡이도 가장자리에 붙어버린다.
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -311,6 +341,15 @@ private struct JoystickPad: View {
                 }
         )
         .position(center)
+    }
+
+    private func arrow(_ spot: (x: Int, y: Int, keys: Set<Int>, turns: Int), icon: PixelIcon) -> some View {
+        icon.view(cell * 0.5)
+            .rotationEffect(.degrees(Double(spot.turns) * 90))
+            .pixelShadow()
+            .frame(width: cell - 2, height: cell - 2)
+            .pixelBox(.key(pressed: state.activeKeys == spot.keys, accent: false))
+            .offset(x: CGFloat(spot.x) * cell, y: CGFloat(spot.y) * cell)
     }
 
     /// 각도 → WASD 는 `Joystick` 이 단일 소스다(게임 화면과 테스트가 같은 함수를 쓴다).

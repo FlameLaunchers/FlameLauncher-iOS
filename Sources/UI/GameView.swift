@@ -210,6 +210,7 @@ struct GameView: View {
             launcher.noteJVMBooted(meta)   // 이 프로세스는 이제 이 인스턴스에 묶인다
             runtime.setEnv(plan.env)
             runtime.attach(layer: layer, size: size)
+            GameAudio.shared.start()
 
             Task {
                 do {
@@ -248,7 +249,10 @@ struct GameView: View {
                 freeMemoryMb = runtime.availableMemoryMb
                 // 첫 프레임이 나오면 부팅 오버레이를 내린다.
                 // (SDL 경로는 Vulkan 이라 GL 스왑 카운터가 안 돈다 — Metal 뷰가 생긴 것으로 갈음한다)
-                if isBooting, runtime.hasRendered || sdlSurfaceReady { isBooting = false }
+                if isBooting, runtime.hasRendered || sdlSurfaceReady {
+                    isBooting = false
+                    GameAudio.shared.logRoute("게임 화면 시작")
+                }
             }
         }
         // 런타임이 없으면 프레임이 영영 안 나오므로, 오버레이가 사유를 보여준 채로 남는다.

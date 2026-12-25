@@ -22,7 +22,9 @@ struct AuthSession: Codable {
 
 /// Microsoft → Xbox Live → XSTS → Minecraft 토큰 체인.
 ///
-/// ⚠️ 인증 코드는 **WKWebView 로 직접 가로챈다**(`MicrosoftLoginController`).
+/// 기본은 **코드 로그인**(`DeviceCode`)이고, 아래의 웹뷰 방식은 보조 수단이다.
+///
+/// ⚠️ 웹뷰 방식의 인증 코드는 **WKWebView 로 직접 가로챈다**(`MicrosoftLoginController`).
 ///    `ASWebAuthenticationSession` 은 커스텀 스킴만 가로채는데 이 client_id 의 리디렉션은
 ///    `https://login.live.com/oauth20_desktop.srf` 라서, 로그인을 마쳐도 그 https 페이지
 ///    ("일반적으로 표시되지 않는 페이지로 이동했습니다")에 멈춰 완료 핸들러가 안 불린다.
@@ -43,10 +45,13 @@ final class AuthStore: NSObject {
     private static let keychainAccount = "microsoft-session"
 
     private(set) var session: AuthSession?
-    private(set) var isBusy = false
-    /// 진행 단계 표시 ("Xbox Live 인증 중…"). 로그인은 5단계라 그냥 도는 것보다 낫다.
-    private(set) var progress: String?
+    /// 세션 갱신 실패처럼 **로그인 화면 밖에서** 생긴 오류. 로그인 중의 오류는 `phase` 가 갖는다.
     var error: String?
+
+    /// 로그인 화면(`LoginView`)이 떠 있는가.
+    var isLoginPresented = false
+    private(set) var phase: LoginPhase = .requestingCode
+    private var loginTask: Task<Void, Never>?
 
     var isLoggedIn: Bool { session != nil }
     var username: String? { session?.username }
@@ -108,27 +113,98 @@ final class AuthStore: NSObject {
 
     // MARK: - 로그인
 
-    func login() async {
-        isBusy = true
-        error = nil
-        defer { isBusy = false; progress = nil }
+    /// 로그인 화면을 연다. 화면이 뜨면서 코드 로그인이 바로 시작된다.
+    func presentLogin() {
+        isLoginPresented = true
+        startDeviceLogin()
+    }
 
-        do {
-            let code = try await authorizationCode()
-            progress = String(localized: "Microsoft 토큰 요청 중…")
-            let msToken = try await msToken(grant: ["code": code, "grant_type": "authorization_code"])
-            session = try await completeChain(msToken)
-            Self.store(session)
-        } catch AuthError.cancelled {
-            // 사용자가 그냥 닫은 것 — 오류로 표시하지 않는다.
-        } catch {
-            self.error = error.localizedDescription
+    /// 화면을 닫을 때 부른다. 기다리던 요청도 함께 멈춘다.
+    func dismissLogin() {
+        loginTask?.cancel()
+        loginTask = nil
+        isLoginPresented = false
+    }
+
+    func startDeviceLogin() {
+        phase = .requestingCode
+        run { store in
+            let code = try await store.requestDeviceCode()
+            let deadline = Date().addingTimeInterval(TimeInterval(code.expiresIn))
+            try Task.checkCancellation()
+            store.phase = .waiting(code, deadline: deadline)
+            return try await store.waitForApproval(code, deadline: deadline)
+        }
+    }
+
+    /// 보조 수단: 앱 안의 웹뷰로 로그인한다.
+    func startWebLogin() {
+        run { store in
+            let code = try await store.authorizationCode()
+            store.phase = .signingIn(.microsoft)
+            return try await store.msToken(grant: ["code": code, "grant_type": "authorization_code",
+                                                   "redirect_uri": Self.redirectURI])
+        }
+    }
+
+    /// Microsoft 토큰을 얻는 방법만 다르고 그 뒤는 같다.
+    private func run(_ obtain: @escaping @MainActor (AuthStore) async throws -> MsToken) {
+        loginTask?.cancel()
+        loginTask = Task {
+            do {
+                let new = try await completeChain(try await obtain(self))
+                // ⚠️ 취소된 작업이 늦게 끝나 새 로그인의 화면이나 세션을 덮으면 안 된다.
+                try Task.checkCancellation()
+                session = new
+                Self.store(new)
+                phase = .done(username: new.username)
+            } catch AuthError.cancelled {
+                // 웹뷰를 그냥 닫은 것 — 코드 로그인으로 돌아간다.
+                if !Task.isCancelled { startDeviceLogin() }
+            } catch {
+                if !Task.isCancelled { phase = .failed(error.localizedDescription) }
+            }
         }
     }
 
     func logout() {
         session = nil
         Self.store(nil)
+    }
+
+    // MARK: - 코드 로그인
+
+    private func requestDeviceCode() async throws -> DeviceCode {
+        try await HTTP.form(DeviceCode.self,
+                            url: .lit("https://login.live.com/oauth20_connect.srf"),
+                            fields: ["client_id": Self.clientId, "scope": Self.scope,
+                                     "response_type": "device_code"])
+    }
+
+    private func waitForApproval(_ code: DeviceCode, deadline: Date) async throws -> MsToken {
+        var interval = max(code.interval, 1)
+        while Date() < deadline {
+            try await Task.sleep(for: .seconds(interval))
+            do {
+                return try await msToken(grant: [
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code": code.deviceCode,
+                ])
+            } catch let error as HTTP.StatusError {
+                switch DevicePoll.classify(status: error.code, json: error.json) {
+                case .pending: break
+                case .slowDown: interval += 5
+                case .declined: throw AuthError.declined
+                case .expired: throw AuthError.codeExpired
+                case .failed(let reason): throw AuthError.authorize(reason)
+                }
+            } catch is URLError {
+                // ⚠️ 다른 앱에 다녀오면 iOS 가 진행 중이던 요청을 끊는다. 코드는 그대로
+                //    유효하므로 실패로 치지 않고 계속 기다린다. (작업 취소는 아래에서 거른다)
+                try Task.checkCancellation()
+            }
+        }
+        throw AuthError.codeExpired
     }
 
     // MARK: - OAuth
@@ -179,7 +255,6 @@ final class AuthStore: NSObject {
     private func msToken(grant: [String: String]) async throws -> MsToken {
         var fields = grant
         fields["client_id"] = Self.clientId
-        fields["redirect_uri"] = Self.redirectURI
         fields["scope"] = Self.scope
         return try await HTTP.form(MsToken.self,
                                    url: .lit("https://login.live.com/oauth20_token.srf"),
@@ -187,24 +262,28 @@ final class AuthStore: NSObject {
     }
 
     private func refresh(_ refreshToken: String) async throws -> AuthSession {
-        let token = try await msToken(grant: [
-            "refresh_token": refreshToken, "grant_type": "refresh_token",
-        ])
+        let grant = ["refresh_token": refreshToken, "grant_type": "refresh_token"]
+        let token: MsToken
+        do {
+            token = try await msToken(grant: grant.merging(["redirect_uri": Self.redirectURI]) { $1 })
+        } catch let error as HTTP.StatusError where (400..<500).contains(error.code) {
+            // 코드 로그인으로 받은 토큰에는 리디렉션 주소가 없다. 그 이유로 거절된 것이면
+            // 주소 없이 한 번 더 — 여기서 포기하면 하루 만에 로그아웃된다.
+            token = try await msToken(grant: grant)
+        }
         return try await completeChain(token)
     }
 
     /// XBL → XSTS → Minecraft → 프로필. 안드로이드와 같은 5단계.
     private func completeChain(_ msToken: MsToken) async throws -> AuthSession {
-        progress = String(localized: "Xbox Live 인증 중…")
+        try step(.xbox)
         let (xblToken, uhs) = try await xblToken(msToken.access_token)
-
-        progress = String(localized: "XSTS 토큰 요청 중…")
         let xsts = try await xstsToken(xblToken)
 
-        progress = String(localized: "마인크래프트 토큰 요청 중…")
+        try step(.minecraft)
         let mc = try await mcToken(uhs: uhs, xsts: xsts)
 
-        progress = String(localized: "프로필 확인 중…")
+        try step(.profile)
         let profile = try await mcProfile(mc.access_token)
 
         guard let name = profile.name, let id = profile.id else {
@@ -216,6 +295,12 @@ final class AuthStore: NSObject {
             refreshToken: msToken.refresh_token ?? "",
             expiresAt: Date().timeIntervalSince1970 * 1000 + Double(mc.expires_in) * 1000
         )
+    }
+
+    /// 로그인 화면의 진행 단계를 옮긴다. 앱 시작 때의 조용한 갱신에서는 화면이 없으니 건너뛴다.
+    private func step(_ step: LoginStep) throws {
+        try Task.checkCancellation()
+        if isLoginPresented { phase = .signingIn(step) }
     }
 
     private struct XblResponse: Decodable {
@@ -322,6 +407,8 @@ final class AuthStore: NSObject {
 
     enum AuthError: LocalizedError, Equatable {
         case cancelled
+        case declined
+        case codeExpired
         case cannotOpenBrowser
         case noCode
         case noUhs
@@ -332,6 +419,8 @@ final class AuthStore: NSObject {
         var errorDescription: String? {
             switch self {
             case .cancelled: return String(localized: "로그인을 취소했습니다.")
+            case .declined: return String(localized: "브라우저에서 로그인을 거절했습니다.")
+            case .codeExpired: return String(localized: "코드가 만료됐습니다. 새 코드를 받아 주세요.")
             case .cannotOpenBrowser: return String(localized: "로그인 창을 열 수 없습니다.")
             case .noCode: return String(localized: "인증 코드를 받지 못했습니다.")
             case .noUhs: return String(localized: "Xbox Live 사용자 해시를 받지 못했습니다.")

@@ -30,9 +30,7 @@ struct ContentDetailView: View {
     private var isPack: Bool { item.type == .modpack }
 
     var body: some View {
-        ZStack {
-            FlameColor.bgDark.ignoresSafeArea()
-
+        PixelScreen(item.name) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header
@@ -49,36 +47,31 @@ struct ContentDetailView: View {
 
                     if let description, !description.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("설명").font(.system(size: 14, weight: .bold))
+                            Text("설명").font(.flame(size: 14, weight: .bold))
                                 .foregroundStyle(FlameColor.textMain)
                             // 서버가 주는 건 마크다운(Modrinth) 또는 HTML(CurseForge)이다.
                             // 안드로이드는 WebView 로 띄웠지만, 여기서는 태그를 걷어내고
                             // 본문만 보여준다 — 상세 화면에서 필요한 건 결국 글이다.
                             Text(Self.plainText(description))
-                                .font(.system(size: 12))
+                                .font(.flame(size: 12))
                                 .foregroundStyle(FlameColor.textSub)
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .flameCard(radius: 12)
+                        .pixelBox(.panel)
                     }
                 }
                 .padding(14)
             }
 
-            if isLoading { ProgressView().tint(FlameColor.primary) }
         }
-        .navigationTitle(item.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(FlameColor.bgSurface, for: .navigationBar)
+        .overlay { if isLoading { PixelSpinner(size: 30) } }
         .task { await load() }
         .onChange(of: targetInstanceId) { _, _ in Task { await reloadFiles() } }
         .onChange(of: showAllVersions) { _, _ in Task { await reloadFiles() } }
-        .alert("설치", isPresented: .constant(result != nil)) {
-            Button("확인") { result = nil }
-        } message: {
-            Text(result ?? "")
-        }
+        .pixelDialog(Text("설치"),
+                     isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } }),
+                     message: Text(result ?? ""), buttons: [PixelDialogButton(title: "확인")])
     }
 
     /// 스크린샷 가로 스크롤. 사진이 없으면 아예 그리지 않는다.
@@ -94,11 +87,12 @@ struct ContentDetailView: View {
                             // 못 받은 사진은 자리만 비워 둔다 — 목록이 밀리지 않게.
                             FlameColor.bgSurface
                         default:
-                            ZStack { FlameColor.bgSurface; ProgressView().tint(FlameColor.primary) }
+                            ZStack { FlameColor.bgSurface; PixelSpinner() }
                         }
                     }
                     .frame(width: Sizing.isCompact ? 200 : 280, height: Sizing.isCompact ? 112 : 158)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipped()
+                    .overlay(Rectangle().strokeBorder(.black, lineWidth: PixelBox.unit))
                 }
             }
         }
@@ -111,51 +105,61 @@ struct ContentDetailView: View {
                 Image("anvil").resizable().scaledToFit().padding(10)
             }
             .frame(width: 64, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipped()
+            .padding(2 * PixelBox.unit)
+            .pixelBox(.slot)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.name).font(.system(size: 17, weight: .bold))
+                Text(item.name).font(.flame(size: 17, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
-                Text("\(item.source.label) · ⬇ \(item.downloadsLabel)")
-                    .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
-                Text(item.summary).font(.system(size: 12))
+                PixelLabel(verbatim: "\(item.downloadsLabel) · \(item.source.label)", icon: .download, size: 10)
+                    .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
+                Text(item.summary).font(.flame(size: 12))
                     .foregroundStyle(FlameColor.textSub).lineLimit(3)
             }
             Spacer()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.panel)
     }
 
     private var targetPicker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("설치할 인스턴스").font(.system(size: 13, weight: .bold))
+            Text("설치할 인스턴스").font(.flame(size: 13, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
-            Picker("인스턴스", selection: $targetInstanceId) {
-                ForEach(instances) { Text($0.name).tag(Optional($0.id)) }
+            Menu {
+                Picker("인스턴스", selection: $targetInstanceId) {
+                    ForEach(instances) { Text($0.name).tag(Optional($0.id)) }
+                }
+            } label: {
+                HStack {
+                    Text(target?.name ?? "").font(.flame(size: 13, weight: .bold)).foregroundStyle(.white).pixelShadow()
+                    Spacer()
+                    PixelIcon.more.view(14)
+                }
+                .padding(.horizontal, 12).frame(height: 40)
+                .pixelBox(.stone(selected: false))
+                .flameTappable()
             }
-            .pickerStyle(.menu)
-            .tint(FlameColor.primary)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.panel)
     }
 
     private var filesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("버전 (\(files.count))").font(.system(size: 13, weight: .bold))
+                Text("버전 (\(files.count))").font(.flame(size: 13, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 Spacer()
                 if !isPack, let target {
                     Toggle(isOn: $showAllVersions) {
                         Text("모든 버전")
-                            .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                            .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
                     }
-                    .toggleStyle(.switch)
-                    .tint(FlameColor.primary)
+                    .toggleStyle(PixelToggleStyle())
                     .fixedSize()
                     .help("\(target.mcVersion) 이외의 빌드도 보여줍니다")
                 }
@@ -163,14 +167,14 @@ struct ContentDetailView: View {
 
             if !isPack, !showAllVersions, let target {
                 Text("\(target.mcVersion)\(target.loaderType.map { " · " + $0 } ?? "") 에 맞는 빌드만 보여줍니다")
-                    .font(.system(size: 10)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 10)).foregroundStyle(FlameColor.textSub)
             }
 
             if files.isEmpty && !isLoading {
                 Text(showAllVersions || isPack
                      ? String(localized: "설치 가능한 파일이 없어요")
                      : String(localized: "이 인스턴스에 맞는 빌드가 없어요 — '모든 버전' 을 켜면 전부 보입니다"))
-                    .font(.system(size: 12)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 12)).foregroundStyle(FlameColor.textSub)
             }
 
             ForEach(files.prefix(20)) { file in
@@ -178,20 +182,18 @@ struct ContentDetailView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(file.displayName)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.flame(size: 12, weight: .medium))
                                 .foregroundStyle(FlameColor.textMain)
                                 .lineLimit(1)
                             Text(file.gameVersions.prefix(4).joined(separator: ", "))
-                                .font(.system(size: 10)).foregroundStyle(FlameColor.textSub)
+                                .font(.flame(size: 10)).foregroundStyle(FlameColor.textSub)
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Text(isPack ? "설치" : "＋")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(FlameColor.primary)
+                        PixelIcon.download.view(14)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .flameCard(fill: FlameColor.bgItem, radius: 10)
+                    .pixelBox(.slot)
                 }
                 .buttonStyle(.plain)
                 .disabled(progress.isActive)
@@ -199,7 +201,7 @@ struct ContentDetailView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameCard(radius: 12)
+        .pixelBox(.panel)
     }
 
     /// 대상 인스턴스에 맞는 빌드만 남기는 필터.
@@ -255,7 +257,7 @@ struct ContentDetailView: View {
                 var message = String(localized: "\(target.name) 에 \(file.fileName) 을(를) 넣었습니다.")
                 if item.type == .shader,
                    let note = ContentInstaller.shaderPrerequisiteNote(for: target) {
-                    message += "\n\n⚠️ " + note
+                    message += "\n\n" + note
                 }
                 result = message
             } else {

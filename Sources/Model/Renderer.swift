@@ -24,11 +24,11 @@ enum Renderer: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    var emoji: String {
+    var icon: PixelIcon {
         switch self {
-        case .mobileglues: return "🧊"
-        case .gl4es: return "🕹️"
-        case .zink:  return "🌋"
+        case .mobileglues: return .ice
+        case .gl4es: return .joystick
+        case .zink:  return .lava
         }
     }
 

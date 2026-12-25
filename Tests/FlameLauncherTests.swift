@@ -1,10 +1,34 @@
 import XCTest
+import AVFAudio
 import Compression
 @testable import FlameLauncher
 
 /// 런타임 없이도 깨지면 바로 드러나야 하는 것들만 확인한다.
 /// (네트워크·JVM·UI 는 여기서 다루지 않는다 — 붙여봐야 느리고 잘 깨지기만 한다.)
 final class FlameLauncherTests: XCTestCase {
+
+    // MARK: - 업데이트 노트
+
+    /// GitHub 응답에서 필요한 것만 뽑아 이름·태그·날짜·본문 순으로 이어붙인다.
+    func testReleaseNotesFragment() throws {
+        let json = """
+        [{"tag_name":"v2.0.0","name":"v2.0.0 — A & B","published_at":"2026-12-25T01:02:03Z",
+          "draft":false,"prerelease":true,"body_html":"<p>첫째</p>","id":1},
+         {"tag_name":"v1.9.0","name":"","published_at":"2026-12-01T00:00:00Z",
+          "draft":false,"prerelease":false,"body_html":null},
+         {"tag_name":"v3.0.0","name":"아직","published_at":null,
+          "draft":true,"prerelease":false,"body_html":"<p>비밀</p>"}]
+        """
+        let releases = try JSONDecoder().decode([ReleaseNotes.Release].self, from: Data(json.utf8))
+        let html = ReleaseNotes.fragment(for: releases)
+
+        XCTAssertTrue(html.contains("<h1>v2.0.0 — A &amp; B</h1>"))
+        XCTAssertTrue(html.contains("<code>v2.0.0</code> · 2026-12-25 · pre-release"))
+        XCTAssertTrue(html.contains("<p>첫째</p>"))
+        XCTAssertTrue(html.contains("<h1>v1.9.0</h1>"), "이름이 비면 태그를 쓴다")
+        XCTAssertFalse(html.contains("비밀"), "초안은 내보이지 않는다")
+        XCTAssertEqual(ReleaseNotes.fragment(for: []), "")
+    }
 
     // MARK: - ZIP 리더
 
@@ -138,9 +162,10 @@ final class FlameLauncherTests: XCTestCase {
         XCTAssertTrue(page.hasPrefix("<!doctype html>"))
         XCTAssertTrue(page.contains("markdown-body"))
         XCTAssertTrue(page.contains("<h1>Hi</h1>"), "조각 본문이 유실됐다")
-        // 팔레트와 같은 색이어야 한다 — 여기만 예전 색이 남으면 그 화면만 튄다.
-        XCTAssertTrue(page.contains("#05080F"), "배경이 팔레트의 bgDark 가 아니다")
-        XCTAssertTrue(page.contains("#2E9BFF"), "링크색이 팔레트의 primary 가 아니다")
+        // 다른 화면과 같은 바탕·글꼴이어야 한다 — 여기만 예전 모습이 남으면 그 화면만 튄다.
+        XCTAssertTrue(page.contains("background: transparent"), "앱의 흙 배경이 비쳐야 한다")
+        XCTAssertTrue(page.contains("font-weight: 400; src: url('data:font/ttf;base64,"), "픽셀 글꼴이 안 들어갔다")
+        XCTAssertTrue(page.contains("font-weight: 700; src: url('data:font/ttf;base64,"), "굵은 픽셀 글꼴이 안 들어갔다")
         XCTAssertTrue(page.contains("color-scheme: dark"))
     }
 
@@ -767,6 +792,37 @@ final class FlameLauncherTests: XCTestCase {
                       "https 리디렉션이면 커스텀 스킴 콜백을 쓸 수 없다")
     }
 
+    /// 승인을 기다리는 동안 서버는 HTTP 400 을 계속 돌려준다. 그걸 실패로 치면 코드를 띄우자마자
+    /// 로그인이 끝나 버리고, 반대로 거절·만료를 놓치면 영영 기다린다.
+    func testDevicePollClassification() {
+        func classify(_ status: Int, _ error: String?, _ description: String? = nil) -> DevicePoll {
+            var json: [String: Any] = [:]
+            json["error"] = error
+            json["error_description"] = description
+            return DevicePoll.classify(status: status, json: error == nil ? nil : json)
+        }
+        XCTAssertEqual(classify(400, "authorization_pending"), .pending)
+        XCTAssertEqual(classify(400, "slow_down"), .slowDown)
+        XCTAssertEqual(classify(400, "authorization_declined"), .declined)
+        XCTAssertEqual(classify(400, "access_denied"), .declined)
+        XCTAssertEqual(classify(400, "expired_token"), .expired)
+        XCTAssertEqual(classify(400, "invalid_grant"), .expired)
+        XCTAssertEqual(classify(400, "invalid_client", "bad client"), .failed("bad client"))
+        // 서버가 잠깐 아픈 것은 실패가 아니다 — 코드는 그대로 살아 있다.
+        XCTAssertEqual(classify(503, nil), .pending)
+        XCTAssertEqual(classify(429, nil), .pending)
+        XCTAssertEqual(classify(404, nil), .failed("HTTP 404"))
+    }
+
+    func testDeviceCodeDecodingAndLinks() throws {
+        let json = #"{"user_code":"ABCD2345","device_code":"M.C5+x/1","verification_uri":"#
+            + #""https://www.microsoft.com/link","interval":5,"expires_in":900}"#
+        let code = try JSONDecoder().decode(DeviceCode.self, from: Data(json.utf8))
+        XCTAssertEqual(code.interval, 5)
+        XCTAssertEqual(code.browserURL?.absoluteString, "https://www.microsoft.com/link?otc=ABCD2345")
+        XCTAssertEqual(code.typedAddress, "microsoft.com/link")
+    }
+
     /// 로그인이 끝나면 리디렉션 URL 에 결과가 실려 온다. 이 파싱이 깨지면
     /// "로그인 정보를 받을 수 없음" 으로만 보인다.
     @MainActor
@@ -876,6 +932,56 @@ final class FlameLauncherTests: XCTestCase {
         #else
         throw XCTSkip("기기에서는 서명 상태에 따라 달라진다")
         #endif
+    }
+
+    /// ⚠️ 디버거가 **계속 붙어 있어야** 하는 건 iOS 26+ · TXM 뿐이다. iOS 17~18 의 libjvm 은
+    /// 디버거를 부르지 않고, StikDebug 도 거기서는 붙었다 바로 떨어진다. v1.6.7 이 둘을 같은
+    /// 조건으로 묶어서, StikDebug 로 JIT 를 켜고 와도 게이트가 열리지 않았다.
+    func testJITGateNeedsAttachedDebuggerOnlyOnIOS26TXM() {
+        let ios18TXM: FlameJITFlags = [.forceMirrored, .hasTXM]
+        let ios26TXM: FlameJITFlags = [.isIOS26, .forceMirrored, .hasTXM]
+        let ios26NoTXM: FlameJITFlags = [.isIOS26, .forceMirrored]
+
+        // StikDebug 가 스크립트 없이 켠 뒤: CS_DEBUGGED 는 섰고 디버거는 떨어졌다.
+        XCTAssertTrue(FlameNativeJITGateIsOpen(true, false, []))
+        XCTAssertTrue(FlameNativeJITGateIsOpen(true, false, ios18TXM))
+        XCTAssertTrue(FlameNativeJITGateIsOpen(true, false, ios26NoTXM))
+        XCTAssertFalse(FlameNativeJITGateIsOpen(true, false, ios26TXM))
+        // 스크립트가 붙어 있으면 26+ 에서도 열린다.
+        XCTAssertTrue(FlameNativeJITGateIsOpen(true, true, ios26TXM))
+        // CS_DEBUGGED 가 없으면 무엇이든 닫혀 있어야 한다.
+        for flags in [[], ios18TXM, ios26TXM, ios26NoTXM] as [FlameJITFlags] {
+            XCTAssertFalse(FlameNativeJITGateIsOpen(false, false, flags))
+        }
+    }
+
+    /// ⚠️ AltKit 은 배포본에 늘 들어 있어서 `altServer` 는 항상 true 다. 그걸 먼저 고르면
+    /// StikDebug 가 깔려 있어도 JIT 스크립트를 실어 보내는 일이 영영 없다.
+    func testStikDebugIsPreferredOverBundledAltKit() {
+        func pick(debuggable: Bool = true, flameJIT: Bool = false,
+                  stikDebug: Bool = false, altServer: Bool = true) -> JITStatus.Method {
+            JITStatus.pickMethod(enabled: false, blocked: false, trollStore: false,
+                                 debuggable: debuggable, flameJIT: flameJIT,
+                                 stikDebug: stikDebug, altServer: altServer)
+        }
+        XCTAssertEqual(pick(stikDebug: true), .debugger)
+        XCTAssertEqual(pick(flameJIT: true), .debugger)
+        XCTAssertEqual(pick(), .altServer)
+        XCTAssertEqual(pick(altServer: false), .debugger)
+        XCTAssertEqual(pick(debuggable: false, stikDebug: true), .impossible)
+    }
+
+    /// 읽지 못한 것과 내용이 틀린 것은 안내가 달라야 한다(재서명 설치에서는 앞쪽이 흔하다).
+    func testPairingImportSeparatesUnreadableFromWrongFile() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let missing = dir.appending(path: "none-\(UUID().uuidString).plist")
+        XCTAssertEqual(PairingFile.importFile(at: missing), .unreadable)
+
+        let lockdown = dir.appending(path: "lockdown-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: lockdown) }
+        try PropertyListSerialization.data(fromPropertyList: ["DeviceCertificate": Data()],
+                                           format: .xml, options: 0).write(to: lockdown)
+        XCTAssertEqual(PairingFile.importFile(at: lockdown), .notPairing)
     }
 
     /// 진단 문자열은 게이트 화면에 그대로 나가므로 항목이 빠지면 바로 티가 난다.
@@ -1112,6 +1218,49 @@ final class FlameLauncherTests: XCTestCase {
         XCTAssertNoThrow(try JSONDecoder().decode(InstanceMeta.self, from: Data(android.utf8)))
     }
 
+    /// 26.4 전용 설정(JNA·shaderc·그래픽 API)이 26.3 이하로 새지 않아야 한다.
+    func testMinecraft264IsDetectedFromJNA() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // (버전, JNA, LWJGL, 26.4 이상, LWJGL 3.4 스택) — Mojang 버전 JSON 의 실제 값
+        let cases = [("1.21.8", "5.15.0", "3.3.3", false, false),
+                     ("26.2", "5.17.0", "3.4.1", false, true),
+                     ("26.3", "5.17.0", "3.4.3", false, true),
+                     ("26.4", "5.19.1-mojang", "3.4.3-mojang", true, true),
+                     ("26.4.1", "5.19.1-mojang", "3.4.3-mojang", true, true)]
+        for (mc, jna, lwjgl, is264, needsLwjgl) in cases {
+            let dir = root.appending(path: "versions/\(mc)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let json: [String: Any] = ["libraries": [["name": "net.java.dev.jna:jna-platform:\(jna)"],
+                                                     ["name": "net.java.dev.jna:jna:\(jna)"],
+                                                     ["name": "org.lwjgl:lwjgl:\(lwjgl)"]]]
+            try JSONSerialization.data(withJSONObject: json).write(to: dir.appending(path: "\(mc).json"))
+            XCTAssertEqual(GameLauncher.isMinecraft264OrLater(instanceDir: root, mcVersion: mc), is264, mc)
+            XCTAssertEqual(GameLauncher.needsLwjgl34(instanceDir: root, mcVersion: mc), needsLwjgl, mc)
+        }
+    }
+
+    /// 26.4 의 "기본값"은 Vulkan 이다 — 런처 렌더러가 먹도록 OpenGL 로 두되, 직접 고른 Vulkan 은 지킨다.
+    func testGraphicsBackendDefaultsToOpenGLFrom264() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "options.txt")
+        func backend(after initial: String, preferOpenGL: Bool) throws -> String? {
+            try initial.write(to: file, atomically: true, encoding: .utf8)
+            GameOptions.sync(file: file, settings: JvmSettings(), modCount: 0, versionId: "26.4.1",
+                             hudScale: 0, preferOpenGL: preferOpenGL)
+            return try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines)
+                .first { $0.hasPrefix("preferredGraphicsBackend:") }
+        }
+        let key = "preferredGraphicsBackend:"
+        XCTAssertEqual(try backend(after: "", preferOpenGL: true), key + "\"opengl\"")
+        XCTAssertEqual(try backend(after: key + "\"default\"", preferOpenGL: true), key + "\"opengl\"")
+        XCTAssertEqual(try backend(after: key + "\"vulkan\"", preferOpenGL: true), key + "\"vulkan\"")
+        XCTAssertEqual(try backend(after: key + "\"default\"", preferOpenGL: false), key + "\"default\"")
+        XCTAssertNil(try backend(after: "", preferOpenGL: false))
+    }
+
 
     // MARK: - 병렬 다운로드
 
@@ -1172,6 +1321,66 @@ final class FlameLauncherTests: XCTestCase {
 
         // 이름이 mc 로 시작할 뿐인 모드는 건드리지 않는다.
         XCTAssertEqual(ContentInstaller.modFilePrefix("mcw-doors-1.1.0-mc1.20.1.jar"), "mcw-doors")
+    }
+
+    // MARK: - 소리 출력
+
+    func testSpeakerOverrideOnlyWhenAnExternalOutputIsUsed() {
+        let external: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .usbAudio, .airPlay, .HDMI]
+        for port in external {
+            XCTAssertTrue(GameAudio.needsSpeakerOverride(outputs: [port], builtInOnly: true), port.rawValue)
+            XCTAssertFalse(GameAudio.needsSpeakerOverride(outputs: [port], builtInOnly: false), port.rawValue)
+        }
+        // 이미 내장 스피커면 건드리지 않는다.
+        XCTAssertFalse(GameAudio.needsSpeakerOverride(outputs: [.builtInSpeaker], builtInOnly: true))
+        XCTAssertFalse(GameAudio.needsSpeakerOverride(outputs: [], builtInOnly: true))
+    }
+
+    // MARK: - 픽셀 화면
+
+    /// 글자로 그린 그림이라 한 칸만 빠져도 조용히 밀린다.
+    func testPixelIconsAreTwelveByTwelve() {
+        for icon in PixelIcon.allCases {
+            XCTAssertEqual(icon.rows.count, 12, icon.rawValue)
+            XCTAssertTrue(icon.rows.allSatisfy { $0.count == 12 }, icon.rawValue)
+        }
+    }
+
+    /// 픽셀 글꼴은 한 칸이 화면 픽셀의 정수배일 때만 선명하고, 앱에 실제로 들어 있어야 한다.
+    func testPixelFontSizesLandOnWholePixels() {
+        for scale in [CGFloat(2), 3] {
+            for size in [8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 24, 26, 40] as [CGFloat] {
+                for bold in [false, true] {
+                    let face = PixelFont.face(size: size, bold: bold, scale: scale)
+                    let dots = face.size * scale / (face.name.hasPrefix("Galmuri9") ? 10 : 12)
+                    XCTAssertEqual(dots, dots.rounded(), accuracy: 0.0001, "\(size)pt @\(scale)x")
+                    XCTAssertNotNil(UIFont(name: face.name, size: face.size), face.name)
+                }
+            }
+        }
+    }
+
+    func testPixelSliderSnapsToStepsAndReachesBothEnds() {
+        XCTAssertEqual(PixelSlider.snapped(-0.2, in: 25...100, step: 5), 25)
+        XCTAssertEqual(PixelSlider.snapped(0.5, in: 0...10, step: 1), 5)
+        XCTAssertEqual(PixelSlider.snapped(0.52, in: 25...100, step: 5), 65)
+        // 끝값이 단계에 안 떨어져도(힙 512...3000, 128 단위) 최대까지 가야 한다.
+        XCTAssertEqual(PixelSlider.snapped(1.3, in: 512...3000, step: 128), 3000)
+        XCTAssertEqual(PixelSlider.fraction(62.5, in: 25...100), 0.5)
+    }
+
+    /// 저장된 배치에는 예전 이모지 이름표가 남아 있다 — 그림과 이름은 키 코드로 정해져야 한다.
+    func testKeypadKeysHaveIconsAndReadableNames() {
+        let byId = Dictionary(uniqueKeysWithValues: KeyLayoutStore.defaultLayout.map { ($0.id, $0) })
+        XCTAssertEqual(byId["jump"]?.icon, .jump)
+        XCTAssertEqual(byId["combat"]?.icon, .sword)
+        XCTAssertEqual(byId["inv"]?.icon, .chest)
+        XCTAssertEqual(byId["inv"]?.keyName, "E")
+        XCTAssertNil(byId["f3"]?.icon)
+        XCTAssertNil(byId["jump"]?.keyName)
+        for key in KeyLayoutStore.defaultLayout {
+            XCTAssertFalse(key.displayName.unicodeScalars.contains { $0.properties.isEmojiPresentation }, key.id)
+        }
     }
 
 }

@@ -30,19 +30,17 @@ enum MainSection: String, CaseIterable, Identifiable {
         case .modpacks:  return "CurseForge · Modrinth"
         case .settings:  return String(localized: "메모리 · 해상도 · 렌더러")
         case .keyboard:  return String(localized: "화면 버튼 배치")
-        case .notes:     return String(localized: "저장소 README")
+        case .notes:     return String(localized: "릴리스 목록")
         }
     }
 
-    /// SF Symbols 로 통일한다 — 기기 폰트라 어떤 해상도에서도 선명하고,
-    /// 마인크래프트 텍스처를 번들하지 않아도 된다(저작권 문제 회피).
-    var icon: String {
+    var icon: PixelIcon {
         switch self {
-        case .instances: return "square.stack.3d.up.fill"
-        case .modpacks:  return "shippingbox.fill"
-        case .settings:  return "slider.horizontal.3"
-        case .keyboard:  return "keyboard.fill"
-        case .notes:     return "doc.text.fill"
+        case .instances: return .block
+        case .modpacks:  return .chest
+        case .settings:  return .sliders
+        case .keyboard:  return .keyboard
+        case .notes:     return .book
         }
     }
 
@@ -71,12 +69,11 @@ enum MainTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// SF Symbols 로 통일 — 이모지는 기기/OS 마다 모양이 달라 톤이 깨진다.
-    var icon: String {
+    var icon: PixelIcon {
         switch self {
-        case .installed: return "internaldrive.fill"
-        case .release:   return "checkmark.seal.fill"
-        case .all:       return "square.grid.2x2.fill"
+        case .installed: return .disk
+        case .release:   return .star
+        case .all:       return .grid
         }
     }
 }
@@ -101,7 +98,7 @@ struct MainView: View {
         @Bindable var launcher = launcher
 
         ZStack {
-            FlameColor.bgDark.ignoresSafeArea()
+            PixelBackground()
 
             VStack(spacing: 0) {
                 if tablet { ProfileHeader() } else { MobileTopBar() }
@@ -122,9 +119,7 @@ struct MainView: View {
                     ProgressRow(progress: launcher.progress)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(FlameColor.bgSurface)
-                        .overlay(Rectangle().frame(height: 1).foregroundStyle(FlameColor.bgBorder),
-                                 alignment: .top)
+                        .background(PixelBar(edge: .top).ignoresSafeArea())
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -154,31 +149,15 @@ struct MainView: View {
         .overlay {
             if let meta = launcher.launchingInstance { LaunchingDialog(meta: meta) }
         }
-        // ⚠️ 이 앱의 알림은 **여기 하나뿐이다.** 한 뷰에 .alert 를 여러 개 붙이면
-        //    나중 것이 앞의 것을 덮어서 앞의 알림이 영영 안 뜬다 — 버전 전환 안내가
-        //    두 번이나 그렇게 사라졌다. 확인 동작이 필요한 알림도 이 채널로 보낸다.
-        .alert(item: $launcher.alert) { alert in
-            if let confirm = alert.confirm {
-                return Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    primaryButton: .default(Text(alert.confirmTitle ?? "확인"), action: confirm),
-                    secondaryButton: .cancel(Text("나중에"))
-                )
-            }
-            return Alert(title: Text(alert.title), message: Text(alert.message),
-                         dismissButton: .default(Text("확인")))
-        }
-        // 로그인 실패는 조용히 삼키면 안 된다 — 사용자는 "눌렀는데 아무 일도 안 일어남" 만 겪는다.
-        // 로그인 실패도 같은 채널로 보낸다. 별도 .alert 를 달면 위의 알림을 덮어
-        // 버전 전환 안내가 안 뜬다 — 실제로 그렇게 두 번 놓쳤다.
+        // 세션 갱신 실패를 알린다(로그인 중의 오류는 로그인 화면이 직접 보여준다).
+        // 알림 채널은 `launcher.alert` 하나다(RootView 가 그린다).
         .onChange(of: auth.error) { _, message in
             guard let message, !message.isEmpty else { return }
             launcher.alert = LauncherModel.AlertMessage(title: String(localized: "로그인 실패"), message: message)
             auth.error = nil
         }
-        .overlay {
-            if auth.isBusy { LoginProgressOverlay(step: auth.progress) }
+        .fullScreenCover(isPresented: Bindable(auth).isLoginPresented) {
+            LoginView().environment(auth)   // 모달 경계에서는 직접 넣는다(위의 시트 주석 참고)
         }
         .onAppear {
             InstanceStore.shared.reload()
@@ -197,34 +176,31 @@ struct MainView: View {
 
     // MARK: - 탭
 
-    /// ⚠️ 이 탭바는 화면 전체가 아니라 **1/6 칸 안에** 들어간다. 예전처럼 글자 + 개수를
-    ///    한 줄에 세 개 늘어놓으면 "정식 출…", "전체 (9…" 처럼 잘린다(실제로 그랬다).
-    ///    아이콘 + 짧은 라벨로 줄이고, 개수는 아래 줄에 작게 둔다.
     private var tabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             ForEach(MainTab.allCases) { item in
-                let selected = tab == item
                 let count = count(for: item)
                 Button { tab = item } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon).font(.system(size: 12))
-                            .foregroundStyle(selected ? .white : FlameColor.textSub)
-                        Text(item.label)
-                            .font(.system(size: 10, weight: selected ? .bold : .regular))
-                            .foregroundStyle(selected ? .white : FlameColor.textSub)
-                        Text(count > 0 ? "\(count)" : " ")
-                            .font(.system(size: 8, weight: .medium, design: .monospaced))
-                            .foregroundStyle(selected ? .white.opacity(0.75) : FlameColor.textSub.opacity(0.6))
+                    HStack(spacing: 7) {
+                        item.icon.view(14)
+                        Text(item.label).font(.flame(size: 12, weight: .bold))
+                        if count > 0 {
+                            Text("\(count)").font(.flame(size: 10)).foregroundStyle(FlameColor.light)
+                        }
                     }
+                    .foregroundStyle(.white)
+                    .pixelShadow()
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .flameSelectableCard(selected: selected)
+                    .frame(height: Sizing.isTablet ? 44 : 38)
+                    .pixelBox(.stone(selected: tab == item))
+                    .flameTappable()
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == item ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
     }
 
@@ -251,9 +227,7 @@ struct MainView: View {
                     //         1/6 일 때는 "정식 출…" 처럼 전부 잘렸다.
                     .frame(width: max(geo.size.width / 3, 210))
 
-                Rectangle()
-                    .frame(width: 1)
-                    .foregroundStyle(FlameColor.bgBorder)
+                Rectangle().fill(.black).frame(width: 2)
 
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -276,12 +250,11 @@ struct MainView: View {
                     }
                 }
             }
-            // ⚠️ 위쪽 여백은 두지 않는다 — 헤더 바로 아래라 이중으로 떠 보인다.
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.vertical, 8)
         }
         .scrollContentBackground(.hidden)
-        .background(FlameColor.bgSurface)
+        .background(Color.black.opacity(0.38).ignoresSafeArea())
     }
 
     // MARK: - 오른쪽 본문
@@ -303,28 +276,24 @@ struct MainView: View {
     private var content: some View {
         if launcher.isLoadingVersions && tab != .installed {
             Spacer()
-            ProgressView().tint(FlameColor.primary)
+            PixelSpinner()
             Spacer()
         } else if launcher.versions.isEmpty, tab != .installed {
             // ⚠️ 예전에는 그냥 빈 목록이었다. 앱 시작 때 한 번 실패하면 이유도 없이
             //    아무것도 안 뜨고, 모드팩 설치까지 조용히 막혔다(베이스 버전을 여기서 찾는다).
             Spacer()
             VStack(spacing: 10) {
-                Text("🛜").font(.system(size: 40))
+                PixelIcon.signal.view(36)
                 Text("버전 목록을 가져오지 못했어요")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.flame(size: 14, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 if let reason = launcher.versionLoadError {
                     Text(reason)
-                        .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                        .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
                         .multilineTextAlignment(.center)
                 }
                 Button("다시 시도") { Task { await launcher.loadVersions() } }
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(FlameColor.primary)
-                    .padding(.horizontal, 20).padding(.vertical, 10)
-                    .flameCard(fill: FlameColor.bgItem, radius: 10)
-                    .flameTappable()
+                    .buttonStyle(PixelButtonStyle(role: .stone, height: 40, expand: false))
             }
             .padding(32)
             Spacer()
@@ -373,7 +342,7 @@ struct MainView: View {
     /// 설치됨 탭의 실행 버튼.
     private func play() {
         guard auth.isLoggedIn else {
-            Task { await auth.login() }
+            auth.presentLogin()
             return
         }
         if let meta = selectedInstance { launcher.launch(meta) }
@@ -383,7 +352,7 @@ struct MainView: View {
     /// 설치됨 탭의 "선택됨" 카드를 눌렀을 때도 같은 곳으로 온다(버전 바꿔 다시 설치).
     private func install(_ version: VersionEntry) {
         guard auth.isLoggedIn else {
-            Task { await auth.login() }
+            auth.presentLogin()
             return
         }
         launcher.selectedVersion = version
@@ -406,11 +375,12 @@ private struct MobileTopBar: View {
             // ⚠️ 원본 PNG 는 711×711 중 실제 그림이 190×311 뿐이고 나머지는 투명이었다.
             //    그래서 20pt 로 그려도 불꽃이 7pt 남짓밖에 안 됐다 — 자산 자체를 잘라 두고
             //    표시 크기도 키운다.
-            Image("logo").resizable().scaledToFit().frame(width: 28, height: 28)
+            PixelatedImage(name: "logo", size: 30)
             Spacer().frame(width: 8)
             Text("FlameLauncher")
-                .font(.system(size: 14, weight: .bold))
+                .font(.flame(size: 16, weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
+                .pixelShadow()
                 .lineLimit(1)
             Spacer()
 
@@ -421,9 +391,7 @@ private struct MobileTopBar: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 52)
-        .background(FlameColor.bgSurface)
-        .overlay(Rectangle().frame(height: 1).foregroundStyle(FlameColor.bgBorder),
-                 alignment: .bottom)
+        .background(PixelBar(edge: .bottom).ignoresSafeArea())
     }
 
 }
@@ -442,10 +410,10 @@ private struct ProfileHeader: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(auth.isLoggedIn ? (auth.username ?? "") : "로그인이 필요합니다")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.flame(size: 18, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                 Text(auth.isLoggedIn ? "Microsoft 계정으로 로그인됨" : "탭해서 Microsoft 계정으로 로그인")
-                    .font(.system(size: 12))
+                    .font(.flame(size: 12))
                     .foregroundStyle(FlameColor.textSub)
             }
 
@@ -456,70 +424,46 @@ private struct ProfileHeader: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(
-            LinearGradient(colors: [FlameColor.dark.opacity(0.55), FlameColor.bgSurface],
-                           startPoint: .leading, endPoint: .trailing)
-        )
-        .overlay(Rectangle().frame(height: 1).foregroundStyle(FlameColor.bgBorder),
-                 alignment: .bottom)
+        .background(PixelBar(edge: .bottom).ignoresSafeArea())
     }
 
-}
-
-/// 로그인 진행 중 오버레이. 5단계라 그냥 도는 스피너보다 어디쯤인지 보여주는 게 낫다.
-private struct LoginProgressOverlay: View {
-    let step: String?
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-            VStack(spacing: 12) {
-                ProgressView().tint(FlameColor.primary)
-                Text(step ?? "로그인 중…")
-                    .font(.system(size: 13))
-                    .foregroundStyle(FlameColor.textMain)
-            }
-            .padding(24)
-            .flameCard(radius: 14)
-        }
-    }
 }
 
 /// 스킨 얼굴 아바타 + 로그인 메뉴. 안드로이드 `loadSkinFace` + DropdownMenu 대응.
 private struct ProfileAvatar: View {
     @Environment(AuthStore.self) private var auth
+    @Environment(LauncherModel.self) private var launcher
     let size: CGFloat
 
     var body: some View {
-        Menu {
-            if auth.isLoggedIn {
-                Text(auth.username ?? "")
-                Button("로그아웃", role: .destructive) { auth.logout() }
-            } else {
-                Button("로그인") { Task { await auth.login() } }
-            }
-        } label: {
-            ZStack {
+        Button(action: tap) {
+            Group {
                 if let url = auth.session?.faceURL {
                     AsyncImage(url: url) { image in
                         image.resizable().interpolation(.none)   // 스킨은 픽셀 아트 — 보간 끄기
                     } placeholder: {
-                        Text("👤").font(.system(size: size * 0.4))
+                        PixelIcon.person.view(size * 0.6)
                     }
                 } else {
-                    Text(auth.isLoggedIn ? (auth.username?.prefix(1).uppercased() ?? "?") : "👤")
-                        .font(.system(size: size * 0.4, weight: .bold, design: .monospaced))
-                        .foregroundStyle(FlameColor.light)
+                    PixelIcon.person.view(size * 0.6)
                 }
             }
-            .frame(width: size, height: size)
-            // ⚠️ flameCard 는 배경과 테두리만 그린다 — **자르지 않는다.**
-            //    그래서 스킨 이미지가 둥근 모서리 밖으로 삐져나왔다. 직접 잘라준다.
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .flameCard(fill: FlameColor.bgSurface,
-                       stroke: auth.isLoggedIn ? FlameColor.primary : FlameColor.bgBorder,
-                       radius: 8)
+            .frame(width: size - 4 * PixelBox.unit, height: size - 4 * PixelBox.unit)
+            .padding(2 * PixelBox.unit)
+            .pixelBox(.stone(selected: auth.isLoggedIn))
+            .frame(minWidth: 44, minHeight: 44)
+            .flameTappable()
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(auth.isLoggedIn ? (auth.username ?? "") : String(localized: "로그인")))
+    }
+
+    private func tap() {
+        guard auth.isLoggedIn else { return auth.presentLogin() }
+        launcher.alert = LauncherModel.AlertMessage(
+            title: auth.username ?? "", message: String(localized: "Microsoft 계정으로 로그인됨"),
+            confirmTitle: String(localized: "로그아웃"), cancelTitle: String(localized: "닫기"),
+            confirm: { auth.logout() }, cancellable: true)
     }
 }
 
@@ -536,7 +480,7 @@ private struct VersionsList: View {
         ScrollView {
             LazyVStack(spacing: 6) {
                 ForEach(versions) { version in
-                    VersionRow(version: version, selected: false)
+                    VersionRow(version: version)
                         .onTapGesture { onPick(version) }
                 }
             }
@@ -549,39 +493,30 @@ private struct VersionsList: View {
 
 private struct VersionRow: View {
     let version: VersionEntry
-    let selected: Bool
 
     var body: some View {
         HStack(spacing: 10) {
             Text(version.id)
-                .font(.system(size: Sizing.pick(14, 12, 10), weight: .bold))
+                .font(.flame(size: Sizing.pick(14, 12, 10), weight: .bold))
                 .foregroundStyle(FlameColor.textMain)
                 .lineLimit(1)
 
-            Text(version.type)
-                .font(.system(size: Sizing.pick(10, 9, 8), weight: .medium))
-                .foregroundStyle(tagColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(tagColor.opacity(0.15), in: Capsule())
+            PixelTag(text: Text(version.type), color: tagColor)
 
             if !VersionRules.isSupported(version.id) {
                 Text("미지원")
-                    .font(.system(size: Sizing.pick(10, 9, 8)))
+                    .font(.flame(size: Sizing.pick(10, 9, 8)))
                     .foregroundStyle(FlameColor.red)
             }
 
             Spacer()
 
-            if selected {
-                Text("✓").font(.system(size: Sizing.pick(18, 15, 13), weight: .bold))
-                    .foregroundStyle(FlameColor.primary)
-            }
+            PixelIcon.download.view(12).opacity(0.8)   // 누르면 설치로 간다
         }
-        .padding(.horizontal, Sizing.pick(14, 10, 8))
-        .padding(.vertical, Sizing.pick(12, 8, 7))
+        .padding(.horizontal, Sizing.pick(14, 12, 10))
+        .padding(.vertical, Sizing.pick(13, 11, 9))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flameSelectableCard(selected: selected)
+        .pixelBox(.row(selected: false))
         .contentShape(Rectangle())
     }
 
@@ -600,11 +535,11 @@ private struct InstancesList: View {
     var body: some View {
         if instances.isEmpty {
             VStack(spacing: 6) {
-                Text("📭").font(.system(size: 48))
+                PixelIcon.chest.view(48)
                 Text("설치된 인스턴스가 없어요")
-                    .font(.system(size: 13)).foregroundStyle(FlameColor.textSub)
+                    .font(.flame(size: 13)).foregroundStyle(FlameColor.textSub)
                 Text("버전 탭에서 원하는 버전을 골라 내려받으세요")
-                    .font(.system(size: 11))
+                    .font(.flame(size: 11))
                     .foregroundStyle(FlameColor.textSub.opacity(0.6))
                     .multilineTextAlignment(.center)
             }
@@ -635,37 +570,30 @@ private struct InstanceRow: View {
 
     var body: some View {
         HStack(spacing: Sizing.isCompact ? 8 : 12) {
-            InstanceIcon(meta: meta, size: Sizing.pick(28, 22, 18))
+            InstanceIcon(meta: meta, size: Sizing.pick(32, 26, 22))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(meta.name)
-                    .font(.system(size: Sizing.pick(14, 12, 10), weight: .bold))
+                    .font(.flame(size: Sizing.pick(14, 12, 10), weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                     .lineLimit(1)
                 // 좁은 화면에서는 "MC {버전} · {로더}" 가 한 줄에 안 들어가 잘린다 — 로더만.
                 Text(Sizing.isCompact ? meta.loaderLabel : "MC \(meta.mcVersion) · \(meta.loaderLabel)")
-                    .font(.system(size: Sizing.pick(11, 9, 8)))
+                    .font(.flame(size: Sizing.pick(11, 9, 8)))
                     .foregroundStyle(FlameColor.textSub)
                     .lineLimit(1)
             }
 
             Spacer()
 
-            if selected {
-                Text("✓").font(.system(size: Sizing.pick(18, 15, 13), weight: .bold))
-                    .foregroundStyle(FlameColor.primary)
-            }
+            if selected { PixelIcon.check.view(16) }
 
-            Button(action: onOpenSettings) {
-                Text("⚙️").font(.system(size: Sizing.pick(14, 12, 10)))
-                    .frame(width: Sizing.pick(32, 28, 24), height: Sizing.pick(32, 28, 24))
-                    .flameCard(fill: FlameColor.bgDark, radius: 6)
-            }
-            .buttonStyle(.plain)
+            PixelIconButton(icon: .gear, label: "인스턴스 설정", side: Sizing.pick(36, 32, 30),
+                            action: onOpenSettings)
         }
         .padding(.horizontal, Sizing.pick(14, 10, 8))
-        .padding(.vertical, Sizing.pick(12, 8, 7))
-        .flameSelectableCard(selected: selected)
+        .padding(.vertical, Sizing.pick(10, 7, 6))
+        .pixelBox(.row(selected: selected))
         .contentShape(Rectangle())
     }
 }
@@ -686,7 +614,7 @@ struct InstanceIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .clipped()
     }
 }
 
@@ -701,7 +629,7 @@ private struct InstalledPanel: View {
     let onLaunch: () -> Void
 
     /// 한 줄에 놓이는 카드 셋(버전 · 실행)의 공통 높이.
-    private static var rowHeight: CGFloat { Sizing.isTablet ? 46 : 40 }
+    private static var rowHeight: CGFloat { Sizing.isTablet ? 48 : 44 }
 
     var body: some View {
         if let selected {
@@ -713,11 +641,11 @@ private struct InstalledPanel: View {
                 //    "무엇을 · 실행" 두 가지만 말한다.
                 VStack(alignment: .leading, spacing: 2) {
                     Text(selected.name)
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.flame(size: 14, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
                         .lineLimit(1)
                     Text("MC \(selected.mcVersion) · \(selected.loaderLabel)")
-                        .font(.system(size: 11)).foregroundStyle(FlameColor.textSub)
+                        .font(.flame(size: 11)).foregroundStyle(FlameColor.textSub)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
@@ -725,18 +653,17 @@ private struct InstalledPanel: View {
                 // 카드끼리 몇 pt 씩 어긋난다.
                 .frame(maxWidth: .infinity, minHeight: Self.rowHeight,
                        maxHeight: Self.rowHeight, alignment: .leading)
-                .flameCard(fill: FlameColor.bgDark, radius: 10)
+                .pixelBox(.slot)
 
-                Button(auth.isLoggedIn ? "▶  실행" : "로그인", action: onLaunch)
-                    .buttonStyle(FlameButtonStyle(height: Self.rowHeight, radius: 10))
-                    .font(.system(size: Sizing.isTablet ? 15 : 13, weight: .bold))
-                    .frame(width: Sizing.isTablet ? 130 : 96)
+                Button(action: onLaunch) { PlayLabel(loggedIn: auth.isLoggedIn) }
+                    .buttonStyle(PixelButtonStyle(height: Self.rowHeight))
+                    .frame(width: Sizing.isTablet ? 140 : 112)
             }
             .padding(.horizontal, Sizing.isTablet ? 16 : 10)
             .padding(.vertical, Sizing.isTablet ? 12 : 8)
         } else {
             Text("왼쪽 목록에서 인스턴스를 선택하세요")
-                .font(.system(size: 12)).foregroundStyle(FlameColor.textSub)
+                .font(.flame(size: 12)).foregroundStyle(FlameColor.textSub)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 18)
         }
@@ -757,27 +684,18 @@ struct ProgressRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(progress.label)
-                    .font(.system(size: 10))
+                    .font(.flame(size: 10))
                     .foregroundStyle(progress.phase == .error ? FlameColor.red : FlameColor.textSub)
                     .lineLimit(1)
                 Spacer()
                 if progress.total > 0 {
                     Text("\(progress.percent)%")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.flame(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(FlameColor.textSub)
                 }
             }
 
-            if progress.total > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(FlameColor.bgItem)
-                        Capsule().fill(FlameColor.primary)
-                            .frame(width: geo.size.width * progress.fraction)
-                    }
-                }
-                .frame(height: 3)
-            }
+            if progress.total > 0 { PixelProgressBar(fraction: progress.fraction) }
         }
     }
 }
@@ -800,38 +718,30 @@ private struct MobileBottomBar: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.flame(size: 12, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 9))
+                        .font(.flame(size: 9))
                         .foregroundStyle(FlameColor.textSub)
                         .lineLimit(1)
                 }
                 Spacer()
                 Button(action: onPlay) {
                     if launcher.progress.isActive {
-                        ProgressView().tint(.white).frame(width: 60)
+                        PixelSpinner(size: 18)
                     } else {
-                        Text(auth.isLoggedIn ? "▶ 실행" : "로그인")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 60)
+                        PlayLabel(loggedIn: auth.isLoggedIn)
                     }
                 }
-                .buttonStyle(FlameButtonStyle(height: 38, radius: 8))
-                .fixedSize()
+                .buttonStyle(PixelButtonStyle(height: 40))
+                .frame(width: 112)
                 .disabled(!canPlay)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
         }
-        .background(FlameColor.bgSurface)
-        // ⚠️ 예전에는 위쪽 모서리가 둥근 테두리(UnevenRoundedRectangle)를 둘렀다.
-        //    화면 폭을 꽉 채우는 바에 둥근 모서리를 주면 양 끝에 배경이 비쳐 떠 보인다.
-        //    경계는 얇은 선 하나면 충분하다.
-        .overlay(alignment: .top) {
-            Rectangle().frame(height: 1).foregroundStyle(FlameColor.bgBorder)
-        }
+        .background(PixelBar(edge: .top).ignoresSafeArea())
     }
 
     private var selectedInstance: InstanceMeta? {
@@ -859,6 +769,19 @@ private struct MobileBottomBar: View {
     }
 }
 
+/// 실행 버튼의 글자. 두 곳(설치됨 줄 · 하단바)이 같은 것을 쓴다.
+private struct PlayLabel: View {
+    let loggedIn: Bool
+
+    var body: some View {
+        if loggedIn {
+            PixelLabel("실행", icon: .play, size: 12)
+        } else {
+            Text("로그인")
+        }
+    }
+}
+
 // MARK: - 실행 준비 모달
 
 private struct LaunchingDialog: View {
@@ -869,17 +792,17 @@ private struct LaunchingDialog: View {
             Color.black.opacity(0.6).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    ProgressView().tint(FlameColor.primary)
+                    PixelSpinner()
                     Text("게임을 실행하는 중")
-                        .font(.system(size: Sizing.isTablet ? 16 : 14, weight: .bold))
+                        .font(.flame(size: Sizing.isTablet ? 16 : 14, weight: .bold))
                         .foregroundStyle(FlameColor.textMain)
                 }
                 Text(meta.name)
-                    .font(.system(size: Sizing.isTablet ? 14 : 12, weight: .bold))
+                    .font(.flame(size: Sizing.isTablet ? 14 : 12, weight: .bold))
                     .foregroundStyle(FlameColor.textMain)
                     .lineLimit(2)
                 Text("마인크래프트를 준비하고 있어요.\n잠시만 기다려 주세요.")
-                    .font(.system(size: Sizing.isTablet ? 12 : 10))
+                    .font(.flame(size: Sizing.isTablet ? 12 : 10))
                     .foregroundStyle(FlameColor.textSub)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -888,7 +811,7 @@ private struct LaunchingDialog: View {
             //    바닐라(이름이 짧다)든 모드팩이든 늘 360 까지 벌어졌다.
             //    고정 폭이라야 어느 인스턴스에서나 같은 크기로 보인다.
             .frame(width: Sizing.isTablet ? 300 : 240, alignment: .leading)
-            .flameCard(radius: 16)
+            .pixelBox(.panel)
         }
     }
 }
@@ -905,34 +828,22 @@ private struct SectionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 11) {
-                Image(systemName: section.icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(selected ? .white : FlameColor.primary)
-                    .frame(width: 22)
+                section.icon.view(20)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(section.title)
-                        .font(.system(size: 13, weight: selected ? .bold : .semibold))
-                        .foregroundStyle(selected ? .white : FlameColor.textMain)
+                        .font(.flame(size: 13, weight: .bold))
+                        .foregroundStyle(selected ? FlameColor.light : .white)
                     Text(section.subtitle)
-                        .font(.system(size: 10))
-                        .foregroundStyle(selected ? .white.opacity(0.7) : FlameColor.textSub)
+                        .font(.flame(size: 10))
+                        .foregroundStyle(.white.opacity(0.85))
                 }
                 .lineLimit(1)
+                .pixelShadow()
 
                 Spacer(minLength: 4)
 
-                if section.showsInDetail {
-                    if selected {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: 6))
-                            .foregroundStyle(.white)
-                    }
-                } else {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(FlameColor.textSub)
-                }
+                if !section.showsInDetail { PixelIcon.forward.view(10) }
             }
             .padding(.horizontal, 12)
             // ⚠️ 폰 가로에서 항목 6개가 **스크롤 없이** 들어가야 한다. 11pt 였을 때는
@@ -941,11 +852,9 @@ private struct SectionRow: View {
             //    스크롤은 되지만, 메뉴가 스크롤될 거라고 기대하는 사람은 없다.
             .padding(.vertical, Sizing.isTablet ? 11 : 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .flameSelectableCard(selected: selected, radius: 10)
+            .pixelBox(.stone(selected: selected))
         }
         .buttonStyle(.plain)
     }
 }
-
-// MARK: - 버전 변경 시트
 

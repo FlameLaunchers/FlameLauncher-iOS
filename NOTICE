@@ -71,6 +71,18 @@ readable and each patch fails loudly if upstream moves:
 Running a script prints every patch it applied.
 
 
+PIXEL FONT AND ARTWORK
+======================
+
+    Galmuri 2.40.4 (c) 2019-2025 Lee Minseo (quiple@quiple.dev)
+    SIL Open Font License 1.1 - full text in Resources/Fonts/Galmuri-LICENSE.txt,
+    which is also copied into the app. The font files are unmodified.
+
+The launcher's pixel icons, button textures and dirt-like background are drawn
+by this project's own code (Sources/App/PixelIcons.swift, PixelKit.swift). They
+are not taken from Minecraft.
+
+
 TRADEMARKS
 ==========
 

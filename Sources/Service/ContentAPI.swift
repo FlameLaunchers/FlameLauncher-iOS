@@ -27,13 +27,13 @@ enum ContentType: String, CaseIterable, Identifiable {
         }
     }
 
-    var emoji: String {
+    var icon: PixelIcon {
         switch self {
-        case .modpack:      return "📦"
-        case .mod:          return "🧩"
-        case .resourcepack: return "🎨"
-        case .shader:       return "✨"
-        case .world:        return "🗺"
+        case .modpack:      return .chest
+        case .mod:          return .puzzle
+        case .resourcepack: return .painting
+        case .shader:       return .potion
+        case .world:        return .map
         }
     }
 

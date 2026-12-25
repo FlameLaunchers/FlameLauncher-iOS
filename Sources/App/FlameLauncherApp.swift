@@ -33,6 +33,13 @@ struct RootView: View {
                     }
                 }
         }
+        // ⚠️ 앱의 알림은 **이 하나로만** 띄운다(LauncherModel.AlertMessage 참고).
+        .pixelDialog(
+            Text(launcher.alert?.title ?? ""),
+            isPresented: Binding(get: { launcher.alert != nil }, set: { if !$0 { launcher.alert = nil } }),
+            message: Text(launcher.alert?.message ?? ""),
+            buttons: alertButtons
+        )
         .fullScreenCover(item: $launcher.runningInstance) { meta in
                 // ⚠️ 시트/커버는 SwiftUI 가 **별도의 PresentationHostingController** 로 띄운다.
                 //    우리는 환경을 루트 UIHostingController 바깥에서 걸기 때문에(AppDelegate),
@@ -44,17 +51,25 @@ struct RootView: View {
                 .environment(launcher)
                 .environment(AuthStore.shared)
         }
-        // JIT 은 실행 시점이 아니라 **여기서** 미리 확보한다. 설치가 끝나자마자 실행으로
-        // 이어지는 흐름(installAndPlay) 한가운데서 StikDebug 로 튀어나가지 않게 하려는 것이다.
+        // ⚠️ JIT 은 여기서 미리 켜지 않는다. 켜려면 StikDebug(세로 앱)로 넘어갔다 와야 해서,
+        //    런처를 열기만 해도 화면이 세로로 바뀌었다(실측 약 4초). 게다가 게임을 바로 띄우지
+        //    않으면 그 사이 디버거가 떨어져 한 번 더 넘어갔다. 실행할 때 게임 화면이 켠다.
         .task {
             // 페어링 파일부터 챙긴다 — 밖에서 들어온 걸 거두고, 없으면 키체인에서 되살린다.
-            // (JIT 경로가 그 파일을 쓰므로 JIT 준비보다 **먼저**여야 한다)
+            // (JIT 경로가 그 파일을 쓰므로 실행보다 **먼저**여야 한다)
             PairingFile.restoreIfNeeded()
-            await JITStatus.shared.prepareAtLaunch()
-            // JIT 을 확보한 **다음에** 이어서 실행한다. 순서가 바뀌면 게임 화면이
-            // JIT 게이트에 걸려 멈춰 선다(부팅 중 코드 캐시를 못 잡아 죽기 때문).
             launcher.resumePendingLaunchIfNeeded()
         }
+    }
+
+    private var alertButtons: [PixelDialogButton] {
+        guard let alert = launcher.alert, let confirm = alert.confirm else {
+            return [PixelDialogButton(title: "확인")]
+        }
+        return [
+            PixelDialogButton(title: LocalizedStringKey(alert.cancelTitle)),
+            PixelDialogButton(title: LocalizedStringKey(alert.confirmTitle ?? "확인"), role: .primary, action: confirm),
+        ]
     }
 }
 

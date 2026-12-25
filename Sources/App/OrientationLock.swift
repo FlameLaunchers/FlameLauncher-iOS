@@ -57,20 +57,16 @@ enum OrientationLock {
 
     /// 창을 윈도우 씬에 붙이고 씬 기하에 맞춘다.
     ///
-    /// ⚠️ 사용자가 말한 "중간중간 세로로 돌아간다"는 **인터페이스 회전이 아니다** —
-    ///    Info.plist 가 가로 전용(+UIRequiresFullScreen)이라 세로는 애초에 불가능하다.
-    ///    실제로 벌어지는 건 창 **프레임**이 세로 모양으로 굳는 것이다:
+    /// ⚠️ 우리 화면은 세로로 돌지 않는다(Info.plist 가로 전용). "중간중간 세로로 바뀐다"의
+    ///    실제 원인은 **StikDebug(세로 앱)가 앞으로 나오는 것**이었다 — 아이폰 15 화면 녹화로
+    ///    확인했다(2026-12-25). 그쪽은 `JITStatus.enable` 을 게임 실행 때만 불러 줄였다.
+    ///    여기서 막는 건 그와 별개로, 창 **프레임**이 세로 모양으로 굳는 경우다:
     ///
-    ///    1. `UIWindow(frame: UIScreen.main.bounds)` 로 만든 창은 **어느 씬에도 속하지
-    ///       않는다**(iOS 13+ 에서는 `windowScene` 을 줘야 한다). 씬 기하가 바뀌어도
-    ///       따라가지 않는다.
-    ///    2. `didFinishLaunching` 시점의 `UIScreen.main.bounds` 는 아직 세로(393x852)일
-    ///       수 있다. 그 프레임이 그대로 굳으면 가로 화면 안에 세로 레이아웃이 들어앉는다.
+    ///    SDL(26.x)이 자기가 만든 창을 `UIScreen.main.bounds` 로 잡는데, 그 값이 아직
+    ///    세로(393x852)일 수 있다. 그대로 굳으면 가로 화면 안에 세로 레이아웃이 들어앉는다.
     ///
     ///    `GameSurfaceView.layoutSubviews` 가 `bounds.width >= bounds.height` 를 확인하고
     ///    있는 것도 같은 이유다 — 세로 프레임으로 레이아웃이 실제로 돌았다는 증거다.
-    ///
-    ///    StikDebug 를 다녀오면 재발하던 이유: 그때만 씬 기하가 갱신되는데 창이 안 따라간다.
     static func attachToScene(_ window: UIWindow?) {
         guard let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -143,13 +139,9 @@ enum OrientationLock {
 
 /// 씬 기하를 **스스로 따라가는** 창.
 ///
-/// ⚠️ 이 앱에는 씬 델리게이트가 없다(레거시 `UIWindow(frame:)`). 그런 창은 씬에 붙여 놔도
-///    기하가 바뀔 때 프레임이 자동으로 따라오지 않는다. 그래서 알림·KVO 로 바깥에서
-///    고쳐 왔는데, 알림이 오지 않는 경로(런처를 막 띄운 직후, SwiftUI 가 자체적으로
-///    레이아웃을 한 번 더 도는 경우)에서는 세로 프레임이 그대로 굳었다 —
-///    "메인 화면이 세로로 바뀐다" 가 이 경우다.
-///
-///    레이아웃이 돌 때마다 스스로 맞추면 어떤 경로로 어긋나든 다음 프레임에 복구된다.
+/// 지금은 `FlameSceneDelegate` 가 `UIWindow(windowScene:)` 로 만들어 UIKit 이 알아서 맞추지만,
+/// 예전(씬 없이 `UIWindow(frame:)`)에 세로 프레임이 굳던 적이 있어 안전장치로 남겨 둔다.
+/// 레이아웃이 돌 때마다 스스로 맞추므로 어떤 경로로 어긋나든 다음 프레임에 복구된다.
 final class FlameWindow: UIWindow {
     override func layoutSubviews() {
         if let bounds = windowScene?.coordinateSpace.bounds,
