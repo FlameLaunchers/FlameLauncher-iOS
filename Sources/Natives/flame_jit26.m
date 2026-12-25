@@ -119,6 +119,36 @@ BOOL DeviceCanCreateRXMap(void) {
     return ret == 0;
 }
 
+static vm_prot_t flame_currentProt(void *page) {
+    vm_address_t addr = (vm_address_t)page;
+    vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    return vm_region_64(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
+                        (vm_region_info_t)&info, &count, &object) == KERN_SUCCESS
+        ? info.protection : VM_PROT_NONE;
+}
+
+/// iOS 17~18 의 libjvm(`get_debug_jit_mapping`)과 **같은 순서**로 한 페이지를 잡아 본다:
+/// mmap(r-x) → mprotect(rw-) → 0 으로 채움 → mprotect(r-x).
+/// ⚠️ 실행은 하지 않는다. 막힌 페이지를 실행하면 잡을 수 없는 SIGKILL 이 난다.
+BOOL DeviceCanSelfMapCodeCache(void) {
+    size_t len = (size_t)getpagesize();
+    void *map = mmap(NULL, len, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (map == MAP_FAILED) return NO;
+    // mprotect 가 성공을 돌려주고도 권한을 조용히 깎을 수 있다 — 쓰기 전에 실제 권한을 본다.
+    BOOL ok = mprotect(map, len, PROT_READ | PROT_WRITE) == 0
+        && (flame_currentProt(map) & VM_PROT_WRITE);
+    if (ok) {
+        memset(map, 0, len);
+        ok = mprotect(map, len, PROT_READ | PROT_EXEC) == 0
+            && (flame_currentProt(map) & VM_PROT_EXECUTE);
+    }
+    munmap(map, len);
+    return ok;
+}
+
 static BOOL flame_atLeastOS(NSInteger major) {
     NSOperatingSystemVersion v = { .majorVersion = major, .minorVersion = 0, .patchVersion = 0 };
     return [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:v];
@@ -218,6 +248,30 @@ FlameJITFlags FlameNativeGetJITFlags(BOOL refresh) {
 
 BOOL FlameNativeHasJITFlags(FlameJITFlags flags) {
     return (FlameNativeGetJITFlags(NO) & flags) == flags;
+}
+
+/// 디버거가 스크립트를 물고 **계속 붙어 있어야** JVM 이 뜨는 기기인가.
+///
+/// ⚠️ "미러 매핑이 필요하다"(ForceMirrored|HasTXM)와 같은 말이 아니다. 번들 libjvm 의
+///    get_debug_jit_mapping 은 OS 버전으로 한 번 더 갈린다(8/17/21/25 전부 확인):
+///      iOS 19+(=26+)  brk #0x69 로 디버거에게 RX 영역을 받는다 → 스크립트가 붙어 있어야 한다
+///      iOS 17~18      디버거를 **부르지 않고** 스스로 r-x 를 잡는다 → CS_DEBUGGED 만 서 있으면 된다
+///
+///    v1.6.7 에서 미러 조건을 TXM 전체로 넓히면서 게이트까지 같은 조건을 썼다. 그런데
+///    StikDebug 는 iOS 26 미만에서 스크립트를 아예 안 돌리고 붙었다 바로 떨어지므로, A15+/M2+ 의
+///    iOS 17.4~18 에서는 JIT 를 켜고 와도 "JIT 가 필요합니다" 에서 영영 못 나갔다.
+static const FlameJITFlags kFlameDebuggerScriptFlags =
+    FlameJITFlagIsIOS26 | FlameJITFlagForceMirrored | FlameJITFlagHasTXM;
+
+BOOL FlameNativeRequiresDebuggerScript(void) {
+    return FlameNativeHasJITFlags(kFlameDebuggerScriptFlags);
+}
+
+bool FlameNativeJITGateIsOpen(bool csDebugged, bool debuggerAttached, FlameJITFlags flags) {
+    if (!csDebugged) return false;
+    if ((flags & kFlameDebuggerScriptFlags) != kFlameDebuggerScriptFlags) return true;
+    // CS_DEBUGGED 는 한 번 서면 디버거가 떨어져도 남는다. 스크립트가 필요하면 지금도 붙어 있어야 한다.
+    return debuggerAttached;
 }
 
 /// ⭐️ libjvm.dylib 이 `dlsym(RTLD_DEFAULT, "DeviceHasTXM")` 로 찾는 심볼.

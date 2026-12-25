@@ -264,7 +264,7 @@ static NSString *flame_probeVMProtect(void) {
 bool FlameNativeHasExecutableMemory(void) {
     // 1) 프로세스가 직접 RX 를 만들 수 있으면 그걸로 끝.
     //    ⚠️ MAP_SHARED 로 재야 한다 — MAP_PRIVATE 는 iOS 가 무조건 x 를 떼서 항상 실패다.
-    if (DeviceCanCreateRXMap()) return true;
+    if (DeviceCanCreateRXMap() || DeviceCanSelfMapCodeCache()) return true;
     // 2) 못 만들어도 디버거가 붙어 있으면 디버거가 대신 잡아준다(JIT26).
     return JIT26IsLikelyDebuggerKeepAttached();
 }
@@ -284,6 +284,10 @@ NSString *FlameNativeJITProbe(void) {
             (jf & FlameJITFlagHasTXM) != 0],
         [NSString stringWithFormat:@"DeviceCanCreateRXMap(MAP_SHARED)=%@",
             DeviceCanCreateRXMap() ? @"성공 — 직접 RX 생성 가능" : @"실패"],
+        [NSString stringWithFormat:@"DeviceCanSelfMapCodeCache(r-x→rw→r-x)=%@",
+            DeviceCanSelfMapCodeCache() ? @"성공" : @"실패"],
+        [NSString stringWithFormat:@"디버거 스크립트 필요=%@",
+            FlameNativeRequiresDebuggerScript() ? @"예" : @"아니오 — CS_DEBUGGED 만으로 충분"],
         [NSString stringWithFormat:@"디버거 상주(getppid)=%d → %@", getppid(),
             JIT26IsLikelyDebuggerKeepAttached() ? @"붙어있음" : @"떨어짐"],
         [NSString stringWithFormat:@"DeviceHasTXM()=%@", DeviceHasTXM() ? @"YES" : @"NO"],
@@ -302,22 +306,26 @@ NSString *FlameNativeJITProbe(void) {
 
 // MARK: - 상태
 
+static bool flame_csDebugged(void) {
+    int flags = 0;
+    csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags));
+    return (flags & CS_DEBUGGED) != 0;
+}
+
 bool FlameNativeIsJITEnabled(void) {
     // 시뮬레이터에는 코드서명 강제 자체가 없다 — W^X 제한도 없으므로 항상 켜진 것으로 본다.
     if (getenv("SIMULATOR_DEVICE_NAME")) return true;
     if (FlameNativeHasEntitlement(@"dynamic-codesigning")) return true;
     if (FlameNativeIsJailbroken()) return true;
 
-    int flags = 0;
-    csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags));
-    if ((flags & CS_DEBUGGED) == 0) return false;
+    // 플래그 계산은 CS_DEBUGGED 가 선 뒤에만 한다 — 값이 캐시되므로 너무 일찍 재지 않는다.
+    if (!flame_csDebugged()) return false;
+    return FlameNativeJITGateIsOpen(true, JIT26IsLikelyDebuggerKeepAttached(),
+                                    FlameNativeGetJITFlags(NO));
+}
 
-    // iOS 26 + TXM 이 아니면 CS_DEBUGGED 만으로 충분하다.
-    if (!FlameNativeHasJITFlags(FlameJITFlagForceMirrored | FlameJITFlagHasTXM)) return true;
-
-    // ⚠️ 여기서는 부족하다. TXM 기기는 JVM 이 디버거에게 RX 영역을 얻어와야 하는데,
-    //    CS_DEBUGGED 는 한 번 서면 디버거가 떨어져도 남는다. 지금도 붙어 있어야 한다.
-    return JIT26IsLikelyDebuggerKeepAttached();
+bool FlameNativeDebuggerLeft(void) {
+    return flame_csDebugged() && !FlameNativeIsJITEnabled();
 }
 
 bool FlameNativeIsDebuggable(void) {
@@ -404,6 +412,14 @@ bool FlameNativeFlameJITAvailable(void) {
                                                             inDomains:NSUserDomainMask].firstObject;
     return [NSFileManager.defaultManager fileExistsAtPath:
         [documents URLByAppendingPathComponent:@"StikJIT/pairingFile.plist"].path];
+}
+
+bool FlameNativeStikDebugAvailable(void) {
+    if (@available(iOS 17.4, *)) {
+        return [UIApplication.sharedApplication
+            canOpenURL:[NSURL URLWithString:@"stikjit://enable-jit"]];
+    }
+    return false;
 }
 
 bool FlameNativeRequestFlameJIT(void) {
@@ -662,8 +678,17 @@ static void flame_logDiagnostics(void) {
 NSString *FlameNativeDiagnostics(void) {
     return [@[
         [NSString stringWithFormat:@"설치 유형: %@", FlameNativeInstallType()],
+        // ⚠️ 판정(IsJITEnabled)이 아니라 **커널 플래그 그대로** 보여준다. 예전에는 여기에 판정을
+        //    찍어서, 플래그는 섰는데 디버거만 떨어진 경우도 "꺼짐" 으로 나와 원인이 가려졌다.
         [NSString stringWithFormat:@"JIT 플래그(CS_DEBUGGED): %@",
-            FlameNativeIsJITEnabled() ? @"켜짐" : @"꺼짐"],
+            flame_csDebugged() ? @"켜짐" : @"꺼짐"],
+        [NSString stringWithFormat:@"디버거: %@",
+            JIT26IsLikelyDebuggerKeepAttached() ? @"붙어 있음" : @"떨어짐"],
+        // ⚠️ CS_DEBUGGED 가 서기 전에는 묻지 않는다. 이 함수는 앱이 뜨는 순간(생성자)에도 불리는데,
+        //    그때 재면 기기 플래그가 디버거 없는 상태로 계산돼 캐시에 굳는다.
+        [NSString stringWithFormat:@"JIT 스크립트 필요(iOS 26+ · TXM): %@",
+            !flame_csDebugged() ? @"JIT 를 켠 뒤에 판정"
+                : FlameNativeRequiresDebuggerScript() ? @"예" : @"아니오"],
         [NSString stringWithFormat:@"JIT 메모리(MAP_JIT): %@",
             FlameNativeCanAllocateJITMemory() ? @"확보 가능 ✓" : @"불가 — dynamic-codesigning 권한 없음"],
         [NSString stringWithFormat:@"디버거 연결 허용(get-task-allow): %@",

@@ -896,7 +896,12 @@ int FlameNativeLaunchJVM(const char *javaHome, const char *_Nonnull *_Nonnull ar
         BOOL requiresTXMWorkaround =
             FlameNativeHasJITFlags(FlameJITFlagForceMirrored | FlameJITFlagHasTXM);
 
-        if (requiresTXMWorkaround) {
+        // 미러 매핑이 필요한 것과 디버거가 필요한 것은 다르다(FlameNativeRequiresDebuggerScript).
+        // iOS 17~18 의 libjvm 은 스스로 매핑하므로, 디버거가 이미 떨어졌어도 그대로 띄우면 된다.
+        BOOL requiresScript = FlameNativeRequiresDebuggerScript();
+        if (requiresTXMWorkaround && !requiresScript && !JIT26IsLikelyDebuggerKeepAttached()) {
+            printf("[JIT26] 디버거 없이 진행 — 이 OS 의 libjvm 은 코드 캐시를 스스로 매핑합니다\n");
+        } else if (requiresTXMWorkaround) {
             // ⚠️ 디버거가 없는데 brk 를 걸면 잡을 사람이 없어 SIGTRAP 으로 즉사한다.
             //    반드시 먼저 확인한다.
             if (!JIT26IsLikelyDebuggerKeepAttached()) {

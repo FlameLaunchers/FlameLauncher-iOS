@@ -57,6 +57,23 @@ log(`attach_response = ${attachResponse}`);
     
 let totalBreakpoints = 0;
 let consecutiveParseFailures = 0;
+
+// ⚠️ JIT 과 무관한 예외(진짜 크래시)를 만나면 pc 가 그대로라, 계속하자마자 같은 자리에서 또 멈춘다.
+//    예전에는 이걸 끝없이 돌았다: StikDebug 이 CPU 를 98% 로 48초 쓰다 iOS 에 강제 종료되고
+//    ("violating a CPU usage limit of 48.00s over 60 seconds"), 응답할 디버거를 잃은 게임은
+//    크래시도 없이 멈춘 화면으로 굳었다. 같은 자리에서 되풀이되면 디버거를 뗀다 —
+//    그러면 앱이 정상적으로 크래시하고 iOS 가 원인이 담긴 크래시 로그를 남긴다.
+const MAX_SAME_STOP = 8;
+let lastStop = null, sameStopCount = 0;
+function isStuckAt(tid, pc) {
+    const stop = `${tid}@${pc.toString(16)}`;
+    sameStopCount = stop === lastStop ? sameStopCount + 1 : 1;
+    lastStop = stop;
+    if (sameStopCount < MAX_SAME_STOP) return false;
+    log(`Same unrelated exception ${sameStopCount} times at pc=0x${pc.toString(16)} tid=${tid} — detaching so the app can crash normally`);
+    JIT26Detach();
+    return true;
+}
 while (!detached) {
     totalBreakpoints++;
     log(`Handling signal ${totalBreakpoints}`);
@@ -98,6 +115,7 @@ while (!detached) {
     // check if this is a brk
     if ((instrU32 & 0xFFE0001F)>>>0 != 0xD4200000) {
         log(`Skipping: instruction was not a brk (was 0x${instrU32.toString(16)})`);
+        if (isStuckAt(tid, pc)) break;
         let signum = /^T(?<sig>[a-z0-9;]{2})/.exec(brkResponse);
         signum = signum ? signum.groups['sig'] : null;
         if (!signum) {
@@ -134,6 +152,7 @@ while (!detached) {
         command(brkResponse);
     } else {
         log(`Skipping breakpoint: brk immediate 0x${brkImmediate.toString(16)} was not handled by this script. You could add it by evaluating legacyCommands[0x${brkImmediate.toString(16)}] = yourFunction;`);
+        if (isStuckAt(tid, pc)) break;
         continue;
     }
 }

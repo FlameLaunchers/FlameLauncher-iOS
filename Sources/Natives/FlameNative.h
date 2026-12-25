@@ -135,6 +135,13 @@ typedef NS_OPTIONS(NSUInteger, FlameJITFlags) {
 FlameJITFlags FlameNativeGetJITFlags(BOOL refresh);
 BOOL FlameNativeHasJITFlags(FlameJITFlags flags);
 
+/// libjvm 이 코드 캐시를 **디버거에게 받아 와야** 하는 기기인가(iOS 26+ · TXM).
+/// 미러 매핑이 필요한 것(`DeviceHasTXM`)과는 다른 질문이다 — 구현부 주석 참고.
+BOOL FlameNativeRequiresDebuggerScript(void);
+
+/// JIT 게이트를 열어도 되는가. 기기 상태를 읽지 않는 순수 판정이라 테스트에서 직접 부른다.
+bool FlameNativeJITGateIsOpen(bool csDebugged, bool debuggerAttached, FlameJITFlags flags);
+
 /// 디버거에게 RX 영역을 요청한다(레거시 brk #0x69). JVM 이 쓰는 것과 같은 경로라,
 /// 스크립트가 제대로 붙었는지 확인하는 용도로도 쓴다.
 void *JIT26CreateRegionLegacy(size_t len);
@@ -146,6 +153,8 @@ void JIT26SendJITScript(NSString *script);
 /// 디버거가 지금도 붙어 있는지(CS_DEBUGGED 는 한 번 서면 남으므로 그것만으론 부족).
 BOOL JIT26IsLikelyDebuggerKeepAttached(void);
 BOOL DeviceCanCreateRXMap(void);
+/// libjvm 이 iOS 17~18 에서 코드 캐시를 잡는 순서 그대로 해서 실행 권한이 남는지.
+BOOL DeviceCanSelfMapCodeCache(void);
 /// libjvm 이 dlsym 으로 찾는 심볼. 이름 고정.
 BOOL DeviceHasTXM(void);
 
@@ -181,7 +190,15 @@ void FlameNativeJITNote(NSString *note);
 
 bool FlameNativeRequestDebuggerJIT(void);
 
+/// StikDebug 를 URL 스킴으로 부를 수 있는가(깔려 있고 iOS 17.4+).
+bool FlameNativeStikDebugAvailable(void);
+
+/// JIT 는 켜졌는데(CS_DEBUGGED) 스크립트를 돌려 줄 디버거가 이미 떨어진 상태인가.
+/// StikDebug 에서 스크립트 없이 켜면 이렇게 된다 — 스크립트를 실어 다시 요청해야 한다.
+bool FlameNativeDebuggerLeft(void);
+
 /// AltKit 이 번들에 들어 있는지 — 없으면 AltServer 경로는 쓸 수 없다.
+/// ⚠️ 근처에 AltServer 가 **있다는 뜻이 아니다.** 배포본에는 AltKit 이 늘 들어 있어 항상 true 다.
 bool FlameNativeAltServerAvailable(void);
 
 /// 같은 Wi-Fi 의 AltServer(AltStore/SideStore)를 찾아 JIT 활성화를 요청한다.
