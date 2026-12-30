@@ -3,8 +3,6 @@
 #import <QuartzCore/QuartzCore.h>
 #include "flame_environ.h"
 
-atomic_size_t eventCounter;
-GLFWInputEvent events[FLAME_EVENT_QUEUE_SIZE];
 double cursorX, cursorY, cLastX, cLastY;
 
 jmethodID method_internalWindowSizeChanged;

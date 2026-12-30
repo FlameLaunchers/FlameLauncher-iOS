@@ -13,6 +13,7 @@
 //
 #import <UIKit/UIKit.h>
 
+#include <os/lock.h>
 #include <stdatomic.h>
 #include <string.h>
 
@@ -23,31 +24,53 @@
 #define FLAME_EXPORT __attribute__((used, visibility("default")))
 
 // MARK: - 이벤트 큐
+//
+// UI 스레드가 넣고 게임 스레드가 꺼내는 링 버퍼. 꺼낼 때 **하나씩** 꺼낸다.
+//
+// ⚠️ 예전에는 배열을 다 돈 뒤 개수를 0 으로 덮어썼다. 그러면 콜백이 도는 동안(인벤토리를 여는
+//    E 키 하나가 수십 ms 걸린다) 들어온 입력이 통째로 버려진다 — 뗌이 사라져 키가 눌린 채로 남고,
+//    누름이 사라져 "가끔 안 먹힌다". 콜백 안에서 게임이 다시 폴링하면(로딩 화면) 같은 이벤트를
+//    두 번 처리하기도 했다.
+// ⚠️ 잠근 채로 콜백을 부르지 않는다. 콜백이 메인 스레드를 기다리는 경로(nativeClipboard)가 있어서
+//    메인이 입력을 넣으려고 잠금을 기다리면 서로 물린다.
+
+static GLFWInputEvent queue[FLAME_EVENT_QUEUE_SIZE];
+static size_t queueHead, queueCount;
+static os_unfair_lock queueLock = OS_UNFAIR_LOCK_INIT;
+
+static void queuePush(GLFWInputEvent event) {
+    os_unfair_lock_lock(&queueLock);
+    if (queueCount < FLAME_EVENT_QUEUE_SIZE) {
+        queue[(queueHead + queueCount++) % FLAME_EVENT_QUEUE_SIZE] = event;
+    }
+    os_unfair_lock_unlock(&queueLock);
+}
+
+static bool queuePop(GLFWInputEvent *event) {
+    os_unfair_lock_lock(&queueLock);
+    bool found = queueCount > 0;
+    if (found) {
+        *event = queue[queueHead];
+        queueHead = (queueHead + 1) % FLAME_EVENT_QUEUE_SIZE;
+        queueCount--;
+    }
+    os_unfair_lock_unlock(&queueLock);
+    return found;
+}
+
+static size_t queueSize(void) {
+    os_unfair_lock_lock(&queueLock);
+    size_t count = queueCount;
+    os_unfair_lock_unlock(&queueLock);
+    return count;
+}
 
 void flame_send_data(short type, int i1, int i2, short i3, short i4) {
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
-    if (counter < FLAME_EVENT_QUEUE_SIZE - 1) {
-        GLFWInputEvent *event = &events[counter++];
-        event->type = type;
-        event->i1 = i1;
-        event->i2 = i2;
-        event->i3 = i3;
-        event->i4 = i4;
-    }
-    atomic_store_explicit(&eventCounter, counter, memory_order_release);
+    queuePush((GLFWInputEvent){ .type = type, .i1 = i1, .i2 = i2, .i3 = i3, .i4 = i4 });
 }
 
 void flame_send_data_float(short type, float f1, float f2, short i3, short i4) {
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
-    if (counter < FLAME_EVENT_QUEUE_SIZE - 1) {
-        GLFWInputEvent *event = &events[counter++];
-        event->type = type;
-        event->f1 = f1;
-        event->f2 = f2;
-        event->i3 = i3;
-        event->i4 = i4;
-    }
-    atomic_store_explicit(&eventCounter, counter, memory_order_release);
+    queuePush((GLFWInputEvent){ .type = type, .f1 = f1, .f2 = f2, .i3 = i3, .i4 = i4 });
 }
 
 // MARK: - JNI 초기화
@@ -123,7 +146,6 @@ static void handleFramebufferSizeJava(void *window, int w, int h) {
 
 FLAME_EXPORT void pojavPumpEvents(void *window) {
     CallbackBridge_nativeSetInputReady(true);
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
 
     if ((cLastX != cursorX || cLastY != cursorY) && GLFW_invoke_CursorPos) {
         cLastX = cursorX;
@@ -131,8 +153,9 @@ FLAME_EXPORT void pojavPumpEvents(void *window) {
         if (isUseStackQueueCall) GLFW_invoke_CursorPos(window, cursorX, cursorY);
     }
 
-    for (size_t i = 0; i < counter; i++) {
-        GLFWInputEvent event = events[i];
+    // 시작할 때 있던 만큼만 — 처리하는 동안 계속 들어와도 프레임이 붙잡히지 않는다. 나머지는 다음 폴링에.
+    GLFWInputEvent event;
+    for (size_t left = queueSize(); left > 0 && queuePop(&event); left--) {
         switch (event.type) {
             case EVENT_TYPE_CHAR:
                 if (GLFW_invoke_Char) GLFW_invoke_Char(window, event.i1);
@@ -161,12 +184,11 @@ FLAME_EXPORT void pojavPumpEvents(void *window) {
                 break;
         }
     }
-    atomic_store_explicit(&eventCounter, 0, memory_order_release);
 }
 
-FLAME_EXPORT void pojavRewindEvents(void) {
-    atomic_store_explicit(&eventCounter, 0, memory_order_release);
-}
+/// 패치된 GLFW.glfwPollEvents 가 펌프 바로 뒤에 부른다. 펌프가 처리한 것을 이미 꺼냈으므로 할 일이 없다 —
+/// 여기서 비우면 펌프가 끝난 직후에 들어온 입력이 사라진다.
+FLAME_EXPORT void pojavRewindEvents(void) {}
 
 // MARK: - 커서 위치 (LWJGL 이 직접 읽는다)
 
@@ -328,6 +350,10 @@ void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
 void CallbackBridge_nativeSendMouseButton(int button, int action, int mods) {
     if (!isInputReady || button == -1 || !GLFW_invoke_MouseButton) return;
     if (mods == 0) mods = getKeyModifiers(0, action);
+    // ⚠️ Ctrl 은 뺀다. 마인크래프트(26.2 이하)는 macOS 에서 Ctrl+좌클릭을 **우클릭으로 바꾼다**
+    //    (버튼 하나짜리 마우스용, MouseHandler.onPress). 달리기가 Ctrl 이라 달리는 동안 채굴도
+    //    메뉴 버튼도 안 먹혔다. 우클릭은 터치가 따로 보내므로 흉내 낼 필요가 없다.
+    mods &= ~GLFW_MOD_CONTROL;
 
     if (isUseStackQueueCall) {
         flame_send_data(EVENT_TYPE_MOUSE_BUTTON, button, action, mods, 0);

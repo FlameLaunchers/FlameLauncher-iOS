@@ -34,8 +34,6 @@ typedef void GLFW_invoke_WindowSize_func(void *window, int width, int height);
 
 #define FLAME_EVENT_QUEUE_SIZE 8000
 
-extern atomic_size_t eventCounter;
-extern GLFWInputEvent events[FLAME_EVENT_QUEUE_SIZE];
 extern double cursorX, cursorY, cLastX, cLastY;
 
 extern jmethodID method_internalWindowSizeChanged;

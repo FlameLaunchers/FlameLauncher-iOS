@@ -1393,3 +1393,96 @@ private actor ConcurrencyTracker {
     func start() { running += 1; peak = max(peak, running) }
     func finish(_ i: Int) { running -= 1; seen.append(i) }
 }
+
+/// 네이티브 입력 큐(flame_glfw.m). 앱 바이너리 안의 진짜 함수를 이름으로 찾아 부른다 — LWJGL 과 같은 방식.
+final class NativeInputQueueTests: XCTestCase {
+    private typealias KeyCallback = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Void
+    private typealias MouseCallback = @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, Int32) -> Void
+    private typealias SetCallback = @convention(c) (UnsafeRawPointer?, UnsafeRawPointer?, Int64, Int64) -> Int64
+
+    // C 콜백은 아무것도 붙잡을 수 없어서 static 으로 받는다.
+    nonisolated(unsafe) private static var keys: [[Int32]] = []
+    nonisolated(unsafe) private static var clicks: [[Int32]] = []
+    nonisolated(unsafe) private static var duringPress: (() -> Void)?
+
+    private static func native<T>(_ name: String, _ type: T.Type) throws -> T {
+        unsafeBitCast(try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), name), name), to: type)
+    }
+    private static func sendKey(_ key: Int32, _ action: Int32) throws {
+        try native("CallbackBridge_nativeSendKey", (@convention(c) (Int32, Int32, Int32, Int32) -> Void).self)(key, key, action, 0)
+    }
+    private static func pump() throws {
+        try native("pojavPumpEvents", (@convention(c) (UnsafeRawPointer?) -> Void).self)(nil)
+        try native("pojavRewindEvents", (@convention(c) () -> Void).self)()
+    }
+
+    override func setUpWithError() throws {
+        _ = try Self.native("pojavInit", (@convention(c) (Bool) -> Int32).self)(true)
+        let onKey: KeyCallback = { _, key, _, action, mods in
+            NativeInputQueueTests.keys.append([key, action, mods])
+            if action == 1, let work = NativeInputQueueTests.duringPress {
+                NativeInputQueueTests.duringPress = nil
+                work()
+            }
+        }
+        let onMouse: MouseCallback = { _, button, action, mods in
+            NativeInputQueueTests.clicks.append([button, action, mods])
+        }
+        try set("Key", unsafeBitCast(onKey, to: Int64.self))
+        try set("MouseButton", unsafeBitCast(onMouse, to: Int64.self))
+        try Self.pump()
+        (Self.keys, Self.clicks, Self.duringPress) = ([], [], nil)
+    }
+
+    override func tearDownWithError() throws {
+        try set("Key", 0)
+        try set("MouseButton", 0)
+    }
+
+    private func set(_ name: String, _ pointer: Int64) throws {
+        _ = try Self.native("Java_org_lwjgl_glfw_GLFW_nglfwSet\(name)Callback", SetCallback.self)(nil, nil, 0, pointer)
+    }
+
+    /// E 를 처리하는 동안(인벤토리를 여는 동안) 손을 떼도 뗌이 버려지지 않는다.
+    func testInputArrivingDuringACallbackIsKept() throws {
+        try Self.sendKey(69, 1)
+        Self.duringPress = { try? Self.sendKey(69, 0) }
+        try Self.pump()
+        try Self.pump()
+        XCTAssertEqual(Self.keys, [[69, 1, 0], [69, 0, 0]])
+    }
+
+    /// 콜백 안에서 게임이 다시 폴링해도 같은 이벤트를 두 번 처리하지 않고 순서도 지킨다.
+    func testNestedPollDoesNotReplayEvents() throws {
+        try Self.sendKey(69, 1)
+        try Self.sendKey(69, 0)
+        Self.duringPress = { try? Self.pump() }
+        try Self.pump()
+        XCTAssertEqual(Self.keys, [[69, 1, 0], [69, 0, 0]])
+    }
+
+    /// 달리기(Ctrl)를 누른 채로도 좌클릭은 좌클릭이다. Shift+클릭은 그대로 전해진다.
+    func testSprintDoesNotTurnClicksIntoRightClicks() throws {
+        let click = try Self.native("CallbackBridge_nativeSendMouseButton", (@convention(c) (Int32, Int32, Int32) -> Void).self)
+        try Self.sendKey(341, 1)
+        click(0, 1, 0)
+        try Self.sendKey(340, 1)
+        click(0, 0, 0)
+        try Self.sendKey(341, 0)
+        try Self.sendKey(340, 0)
+        try Self.pump()
+        XCTAssertEqual(Self.clicks, [[0, 1, 0], [0, 0, 1]])
+        XCTAssertEqual(Self.keys.first, [341, 1, 2])
+    }
+
+    /// 링이 끝에서 처음으로 넘어가도 빠지거나 뒤섞이지 않는다.
+    func testQueueWrapsAround() throws {
+        for round in 0..<3 {
+            Self.keys = []
+            for i in 0..<5000 { try Self.sendKey(65 + Int32(i % 20), Int32(i % 2)) }
+            try Self.pump()
+            XCTAssertEqual(Self.keys.count, 5000, "\(round)")
+            XCTAssertTrue(Self.keys.enumerated().allSatisfy { $1[0] == 65 + Int32($0 % 20) && $1[1] == Int32($0 % 2) })
+        }
+    }
+}

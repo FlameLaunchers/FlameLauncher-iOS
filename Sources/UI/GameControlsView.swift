@@ -62,6 +62,10 @@ struct GameControlsView: View {
                                  pressed: pressed.contains(button.id) || isLatched(button))
                             .position(x: rect.midX, y: rect.midY)
                             .gesture(pressGesture(button))
+                            // ⚠️ 누르는 중에 화면이 열리면(인벤토리·상자·사망) 이 버튼은 목록에서 빠진다.
+                            //    그러면 SwiftUI 는 onEnded 를 **부르지 않는다** — 여기서 떼지 않으면
+                            //    키가 게임에 눌린 채로 남고 다음 누름 한 번이 무시된다.
+                            .onDisappear { release(button) }
                     }
                 }
 
@@ -167,10 +171,13 @@ struct GameControlsView: View {
                 pressed.insert(button.id)
                 handle(button, down: true)
             }
-            .onEnded { _ in
-                pressed.remove(button.id)
-                handle(button, down: false)
-            }
+            .onEnded { _ in release(button) }
+    }
+
+    /// 눌린 것으로 기록된 버튼만 뗀다 — 여러 경로에서 불려도 뗌은 한 번만 나간다.
+    private func release(_ button: KeyButton) {
+        guard pressed.remove(button.id) != nil else { return }
+        handle(button, down: false)
     }
 
     private func handle(_ button: KeyButton, down: Bool) {
