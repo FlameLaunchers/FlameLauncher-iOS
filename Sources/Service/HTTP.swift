@@ -91,14 +91,18 @@ enum HTTP {
 
     /// 파일로 내려받는다. 이미 있고 크기가 0보다 크면 건너뛴다(안드로이드와 같은 재개 규칙).
     /// - Returns: 실제로 내려받았으면 true, 이미 있어서 건너뛰었으면 false.
+    ///
+    /// - onBytes: 받은 바이트 · 전체 바이트. 서버가 크기를 안 알려주면 전체는 0 이다.
     @discardableResult
-    static func download(_ urlString: String, to dest: URL) async throws -> Bool {
+    static func download(_ urlString: String, to dest: URL,
+                         onBytes: (@Sendable (Int, Int) -> Void)? = nil) async throws -> Bool {
         if let size = try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int,
            size > 0 { return false }
         guard let url = URL(string: urlString) else { return false }
 
         Paths.ensureDir(dest.deletingLastPathComponent())
-        let (tmp, response) = try await session.download(from: url)
+        let watcher = onBytes.map(ByteWatcher.init)
+        let (tmp, response) = try await session.download(from: url, delegate: watcher)
         try check(response, url)
         try? FileManager.default.removeItem(at: dest)
         try FileManager.default.moveItem(at: tmp, to: dest)
@@ -119,6 +123,29 @@ enum HTTP {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
             throw StatusError(code: http.statusCode, url: url.absoluteString, body: body)
+        }
+    }
+}
+
+/// 다운로드 하나의 바이트 진행을 알려준다.
+///
+/// ⚠️ `didWriteData` 로는 안 된다 — async `download(from:delegate:)` 는 그 콜백을 부르지 않는다.
+///    작업이 만들어질 때 그 `Progress` 를 지켜본다.
+private final class ByteWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onBytes: @Sendable (Int, Int) -> Void
+    private var observation: NSKeyValueObservation?
+    private var lastPercent = -1
+
+    init(_ onBytes: @escaping @Sendable (Int, Int) -> Void) { self.onBytes = onBytes }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [weak self, weak task] progress, _ in
+            guard let self, let task else { return }
+            // 1% 마다 한 번만 — 조각마다 화면을 다시 그리면 목록이 끊긴다.
+            let percent = Int(progress.fractionCompleted * 100)
+            guard percent != self.lastPercent else { return }
+            self.lastPercent = percent
+            self.onBytes(Int(task.countOfBytesReceived), max(0, Int(task.countOfBytesExpectedToReceive)))
         }
     }
 }

@@ -8,6 +8,8 @@ import Foundation
 /// 였고, 다른 건 목적지 폴더와 압축 해제 여부뿐이었다.
 struct ContentInstaller {
     let onProgress: @Sendable (DownloadProgress) -> Void
+    /// 모드팩을 다 푼 **뒤에** 묻는다 — 설치 중에 바꾼 선택까지 반영된다. nil 이면 팩 그대로 둔다.
+    var tuning: @Sendable () async -> PackTuning? = { nil }
 
     // MARK: - 단일 파일 (모드 / 리소스팩 / 셰이더 / 맵)
 
@@ -119,10 +121,13 @@ struct ContentInstaller {
             throw LoaderInstallError.unsupported(String(localized: "다운로드 URL 이 없습니다."))
         }
 
-        onProgress(DownloadProgress(phase: .installingLoader, fileName: file.fileName))
+        onProgress(DownloadProgress(phase: .downloadingPack, fileName: file.fileName))
         let archive = Paths.caches.appending(path: file.fileName)
         try? FileManager.default.removeItem(at: archive)
-        try await HTTP.download(urlString, to: archive)
+        try await HTTP.download(urlString, to: archive) { [onProgress] received, total in
+            onProgress(DownloadProgress(phase: .downloadingPack, current: received,
+                                        total: total, fileName: file.fileName))
+        }
 
         guard let indexData = try Zip.extract("modrinth.index.json", from: archive),
               let index = try JSONSerialization.jsonObject(with: indexData) as? [String: Any],
@@ -176,6 +181,7 @@ struct ContentInstaller {
         }
         await downloadAll(files.map { ($0.downloads, meta.dir.appending(path: $0.path), $0.path) })
 
+        onProgress(DownloadProgress(phase: .unpacking))
         // 4) overrides/ (설정 파일·리소스팩 등 팩 제작자가 직접 넣은 것)
         _ = try? Zip.unzip(archive, to: meta.dir, strip: "overrides/")
         _ = try? Zip.unzip(archive, to: meta.dir, strip: "client-overrides/")
@@ -189,6 +195,11 @@ struct ContentInstaller {
         if let logo = item.logoURL {
             _ = try? await HTTP.download(logo.absoluteString, to: meta.dir.appending(path: "icon.png"))
             meta.iconPath = "icon.png"
+        }
+
+        if let tuning = await tuning() {
+            if tuning.disableShaders { GameOptions.disableShaders(instanceDir: meta.dir) }
+            if tuning.lockFps30 { meta.fpsLimit = 30 }
         }
 
         InstanceStore.shared.save(meta)
@@ -275,6 +286,7 @@ struct ContentInstaller {
         }
         await downloadAll(targets)
 
+        onProgress(DownloadProgress(phase: .unpacking))
         // 4) overrides (팩 제작자가 직접 넣은 설정·리소스)
         let overrides = (manifest["overrides"] as? String) ?? "overrides"
         _ = try? Zip.unzip(archive, to: meta.dir, strip: "\(overrides)/")
@@ -287,6 +299,11 @@ struct ContentInstaller {
         if let logo = item.logoURL {
             _ = try? await HTTP.download(logo.absoluteString, to: meta.dir.appending(path: "icon.png"))
             meta.iconPath = "icon.png"
+        }
+
+        if let tuning = await tuning() {
+            if tuning.disableShaders { GameOptions.disableShaders(instanceDir: meta.dir) }
+            if tuning.lockFps30 { meta.fpsLimit = 30 }
         }
 
         InstanceStore.shared.save(meta)
@@ -302,7 +319,7 @@ struct ContentInstaller {
         await Parallel.forEach(targets, limit: 12) { urls, dest, name in
             await HTTP.downloadFirst(urls, to: dest)
             let n = await done.increment()
-            onProgress(DownloadProgress(phase: .installingLoader, current: n,
+            onProgress(DownloadProgress(phase: .downloadingMods, current: n,
                                         total: total, fileName: name))
         }
     }

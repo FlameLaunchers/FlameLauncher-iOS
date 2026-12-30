@@ -65,6 +65,7 @@ public final class IosFsAgent {
         @Override
         public byte[] transform(ClassLoader loader, String className, Class<?> beingRedefined,
                                 ProtectionDomain domain, byte[] classfile) {
+            if (NUMBER_PARSELET.equals(className)) return shareNumbers(classfile);
             if (!TARGET.equals(className)) return patchGui(classfile);
             try {
                 byte[] patched = patch(classfile);
@@ -120,6 +121,67 @@ public final class IosFsAgent {
             }
         }
         return null;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  Cobblemon 애니메이션의 숫자 나눠 쓰기
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private static final String NUMBER_PARSELET = "com/bedrockk/molang/parser/parselet/NumberParselet";
+
+    /**
+     * 숫자마다 새 객체를 만드는 파서를 나눠 쓰는 것으로 바꾼다
+     * (JavaPatches 의 NumberParselet 참고). 원래 모양과 다르면 건드리지 않는다.
+     */
+    private static byte[] shareNumbers(byte[] classfile) {
+        try {
+            if (!isPlainNumberParselet(classfile)) {
+                System.out.println("[FlameMem] 숫자 파서가 아는 모양이 아닙니다 — 그대로 둡니다");
+                return null;
+            }
+            try (java.io.InputStream in = IosFsAgent.class.getResourceAsStream("NumberParselet.bin")) {
+                if (in == null) return null;
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+                System.out.println("[FlameMem] 애니메이션 숫자를 나눠 씁니다");
+                return out.toByteArray();
+            }
+        } catch (Throwable t) {
+            System.out.println("[FlameMem] 숫자 파서 교체 실패: " + t);
+            return null;
+        }
+    }
+
+    /** `return new NumberExpression(Double.parseDouble(token.getText()))` 그대로인가. */
+    static boolean isPlainNumberParselet(byte[] cf) {
+        Reader r = new Reader(cf);
+        String[] utf8 = readHeader(r);
+        if (r.u2() != 0) return false;               // 필드가 없어야 한다
+        int methods = r.u2();
+        if (methods != 2) return false;              // <init>, parse
+        for (int i = 0; i < methods; i++) {
+            r.skip(2);
+            String name = utf8[r.u2()];
+            r.skip(2);
+            int attrCount = r.u2();
+            for (int a = 0; a < attrCount; a++) {
+                String attrName = utf8[r.u2()];
+                int length = r.u4();
+                int end = r.at + length;
+                if ("parse".equals(name) && "Code".equals(attrName)) {
+                    r.skip(4);
+                    if (r.u4() != 15) return false;
+                    int c = r.at;
+                    // new · dup · aload_2 · invokevirtual · invokestatic · invokespecial · areturn
+                    return (cf[c] & 0xFF) == 0xBB && (cf[c + 3] & 0xFF) == 0x59 && (cf[c + 4] & 0xFF) == 0x2C
+                            && (cf[c + 5] & 0xFF) == 0xB6 && (cf[c + 8] & 0xFF) == 0xB8
+                            && (cf[c + 11] & 0xFF) == 0xB7 && (cf[c + 14] & 0xFF) == 0xB0;
+                }
+                r.at = end;
+            }
+        }
+        return false;
     }
 
     private static void readGuiFloor() {

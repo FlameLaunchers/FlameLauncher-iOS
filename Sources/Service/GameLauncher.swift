@@ -150,6 +150,45 @@ struct GameLauncher {
         print("[FlameLauncher] FancyMenu 의 macOS 전용 창 아이콘을 껐습니다 (iOS 에 AppKit 이 없습니다)")
     }
 
+    /// ModernFix 가 가진 메모리 절약 기능을 켠다(기본은 꺼져 있다).
+    ///
+    /// - `dynamic_resources`: 블록·아이템 모델을 전부 구워 두지 않고 쓸 때 만든다. 코블버스에서 약 1 GB.
+    /// - `clear_*`: 부팅이 끝나면 필요 없는 믹스인·매핑 표를 버린다. 약 150 MB.
+    ///
+    /// 사용자가 이미 적어 둔 값(true 든 false 든)은 바꾸지 않는다. 문제가 생기면 false 로 적으면 된다.
+    static func trimModernFixMemory(in dir: URL) {
+        let mods = (try? FileManager.default.contentsOfDirectory(atPath: dir.appending(path: "mods").path)) ?? []
+        guard mods.contains(where: {
+            $0.lowercased().hasPrefix("modernfix") && $0.lowercased().hasSuffix(".jar")
+        }) else { return }
+
+        let file = dir.appending(path: "config/modernfix-mixins.properties")
+        let text: String
+        if FileManager.default.fileExists(atPath: file.path) {
+            // 읽지 못하는 파일을 새로 써서 사용자의 설정을 지우지 않는다.
+            guard let existing = try? String(contentsOf: file, encoding: .utf8) else { return }
+            text = existing
+        } else {
+            text = ""
+        }
+
+        let written = Set(text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard !line.hasPrefix("#"), let eq = line.firstIndex(of: "=") else { return nil }
+            return line[..<eq].trimmingCharacters(in: .whitespaces)
+        })
+        let missing = ["dynamic_resources", "clear_mixin_classinfo", "clear_fabric_mapping_tables"]
+            .map { "mixin.perf.\($0)" }
+            .filter { !written.contains($0) }
+        guard !missing.isEmpty else { return }
+
+        Paths.ensureDir(file.deletingLastPathComponent())
+        let head = text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
+        try? (head + missing.map { "\($0)=true\n" }.joined())
+            .write(to: file, atomically: true, encoding: .utf8)
+        print("[FlameLauncher] ModernFix 메모리 절약을 켰습니다: \(missing.joined(separator: ", "))")
+    }
+
     /// Forge/NeoForge 1.17+ 의 **초기 로딩 창**(fmlearlydisplay)을 끈다.
     ///
     /// ⚠️ 이건 단순한 스플래시가 아니다. FML 이 Minecraft 보다 **먼저** GLFW 창과 GL
@@ -412,7 +451,7 @@ struct GameLauncher {
         let optionsGuiScale = GameOptions.sync(
             file: dir.appending(path: "options.txt"),
             settings: settings, modCount: modCount, versionId: meta.mcVersion,
-            hudScale: hudScale, preferOpenGL: is264OrLater
+            hudScale: hudScale, preferOpenGL: is264OrLater, fpsLimit: meta.fpsLimit
         )
         // 핫바 터치 영역이 화면 핫바와 정확히 겹치려면 **마인크래프트가 실제로 쓰는**
         // 스케일이어야 한다. 예전에는 뷰가 스스로 어림했는데, 뷰 좌표(pt)로 320x240 을
@@ -441,6 +480,7 @@ struct GameLauncher {
         Self.repairUnreadableFiles(in: dir)
         Self.neutralizeMacOnlyModOptions(in: dir)
         Self.disableForgeEarlyWindow(in: dir)
+        if modCount >= JvmSettings.heavyPackModCount { Self.trimModernFixMemory(in: dir) }
 
         // 컨테이너가 바뀌었으면 계획의 낡은 절대경로를 고쳐준다.
         ForgeInstallPlanner.migrateIfNeeded(instanceDir: dir)
@@ -474,7 +514,8 @@ struct GameLauncher {
             mainClass: meta.mainClass,
             javaMajor: java.majorVersion,
             renderer: renderer,
-            screenSize: (Int(screenSize.width), Int(screenSize.height))
+            screenSize: (Int(screenSize.width), Int(screenSize.height)),
+            modCount: modCount
         )
         if is264OrLater {
             argv.append("-Djna.boot.library.path=\(baseFrameworks)")   // libjnidispatch.dylib

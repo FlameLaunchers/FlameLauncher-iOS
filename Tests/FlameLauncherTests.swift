@@ -1240,6 +1240,106 @@ final class FlameLauncherTests: XCTestCase {
         }
     }
 
+    /// 모드팩 설치 창에서 고른 FPS 제한은 첫 실행에 심고, 그 뒤에는 사용자가 바꾼 값을 지킨다.
+    func testPackFpsLimitAppliesOnFirstLaunchOnly() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "options.txt")
+        func maxFps(after initial: String) throws -> String? {
+            try initial.write(to: file, atomically: true, encoding: .utf8)
+            GameOptions.sync(file: file, settings: JvmSettings(), modCount: 137, versionId: "1.21.1",
+                             hudScale: 0, fpsLimit: 30)
+            return try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines)
+                .first { $0.hasPrefix("maxFps:") }
+        }
+        XCTAssertEqual(try maxFps(after: "maxFps:120"), "maxFps:30")
+        XCTAssertEqual(try maxFps(after: "maxFps:60"), "maxFps:60")
+    }
+
+    /// 켜진 채로 배포되는 팩의 셰이더만 끄고, 고른 셰이더팩은 남긴다. Iris 가 없으면 파일을 만들지 않는다.
+    func testDisableShadersKeepsThePack() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let iris = dir.appending(path: "config/iris.properties")
+        try FileManager.default.createDirectory(at: iris.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        GameOptions.disableShaders(instanceDir: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: iris.path))
+
+        try "enableShaders=true\nshaderPack=COBBLEVERSE - Shaders\n".write(to: iris, atomically: true, encoding: .utf8)
+        GameOptions.disableShaders(instanceDir: dir)
+        let lines = try String(contentsOf: iris, encoding: .utf8).components(separatedBy: .newlines)
+        XCTAssertEqual(lines, ["shaderPack=COBBLEVERSE - Shaders", "enableShaders=false"])
+    }
+
+    /// 전체 막대는 단계가 바뀌거나 보고가 뒤섞여도 뒤로 가지 않는다.
+    @MainActor
+    func testPackInstallBarNeverGoesBack() {
+        let job = PackInstall(itemId: "x", name: "x")
+        var last = 0.0
+        let reports: [DownloadProgress] = [
+            .init(phase: .downloadingPack, current: 50, total: 100), .init(phase: .downloadingPack, current: 100, total: 100),
+            .init(phase: .fetchingManifest), .init(phase: .downloadingLibraries, current: 9, total: 10),
+            .init(phase: .downloadingAssets, current: 1, total: 10), .init(phase: .installingLoader),
+            .init(phase: .downloadingMods, current: 80, total: 160), .init(phase: .downloadingMods, current: 79, total: 160),
+            .init(phase: .unpacking), .init(phase: .installingLoader), .init(phase: .done),
+        ]
+        for report in reports {
+            job.update(report)
+            XCTAssertGreaterThanOrEqual(job.fraction, last)
+            last = job.fraction
+        }
+        XCTAssertEqual(last, 1)
+    }
+
+    /// 무거운 팩은 힙을 올려 주되, 기기 한도는 넘지 않고 사용자가 더 높게 고른 값도 깎지 않는다.
+    func testHeavyPackGetsEnoughHeap() {
+        XCTAssertEqual(JvmSettings.heapMb(setting: 1535, modCount: 138, ceiling: 2559), 2559)
+        XCTAssertEqual(JvmSettings.heapMb(setting: 3000, modCount: 138, ceiling: 4096), 3000)
+        XCTAssertEqual(JvmSettings.heapMb(setting: 1535, modCount: 138, ceiling: 1535), 1535)
+        XCTAssertEqual(JvmSettings.heapMb(setting: 1535, modCount: 0, ceiling: 2559), 1535)
+    }
+
+    /// ModernFix 절약은 있을 때만 켜고, 사용자가 적어 둔 값은 바꾸지 않고, 두 번 적지 않는다.
+    func testModernFixMemoryOptionsRespectTheUser() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dir.appending(path: "mods"), withIntermediateDirectories: true)
+        let file = dir.appending(path: "config/modernfix-mixins.properties")
+
+        GameLauncher.trimModernFixMemory(in: dir)
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+
+        try Data().write(to: dir.appending(path: "mods/modernfix-fabric-5.jar"))
+        GameLauncher.trimModernFixMemory(in: dir)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8).split(separator: "\n").count, 3)
+
+        let own = "#  mixin.perf.clear_mixin_classinfo=false # (default)\nmixin.perf.dynamic_resources=false"
+        try own.write(to: file, atomically: true, encoding: .utf8)
+        GameLauncher.trimModernFixMemory(in: dir)
+        GameLauncher.trimModernFixMemory(in: dir)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), own + """
+
+        mixin.perf.clear_mixin_classinfo=true
+        mixin.perf.clear_fabric_mapping_tables=true
+
+        """)
+    }
+
+    /// 마인크래프트가 받아 주는 하한은 5 다. 4 를 쓰면 버려지고 기본값 12 가 된다.
+    func testHeavyPackSimulationDistanceStaysInRange() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "options.txt")
+        try "simulationDistance:8".write(to: file, atomically: true, encoding: .utf8)
+        GameOptions.sync(file: file, settings: JvmSettings(), modCount: 138, versionId: "1.21.1", hudScale: 0)
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8)
+            .components(separatedBy: .newlines).contains("simulationDistance:5"))
+    }
+
     /// 26.4 의 "기본값"은 Vulkan 이다 — 런처 렌더러가 먹도록 OpenGL 로 두되, 직접 고른 Vulkan 은 지킨다.
     func testGraphicsBackendDefaultsToOpenGLFrom264() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

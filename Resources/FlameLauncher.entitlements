@@ -14,13 +14,17 @@
 	<key>com.apple.security.get-task-allow</key>
 	<true/>
 
-	<!-- ⚠️ 아래 두 개는 **개인(무료) 팀으로는 서명되지 않는다.** 2026-10-08 실측:
-	       "Personal development teams … do not support the Extended Virtual Addressing capability"
-	     유료 Apple Developer Program 계정 + 전용 App ID 에 capability 를 켜야 쓸 수 있다.
-	     그래야 jetsam 한도가 올라가서 무거운 모드팩(코블버스 등)에 힙을 4GB 이상 줄 수 있다.
-	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
-	<true/>
+	<!-- 앱이 쓸 수 있는 메모리 한도(jetsam)를 올린다. 이게 없으면 아이폰 15(6GB)에서 3071 MB 다.
+	     **무료(개인) 팀으로도 서명된다** — 2026-12-25 빈 앱으로 하나씩 따로 서명해 확인했다.
+	     App ID 에 capability 가 켜져 있어야 하고, Xcode 는 자동 서명 때 알아서 켠다. -->
 	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+
+	<!-- ⚠️ extended-virtual-addressing 은 **무료 팀으로 서명되지 않는다**(2026-10-08, 12-25 실측):
+	       "Personal development teams … do not support the Extended Virtual Addressing capability"
+	     유료 Apple Developer Program 계정이면 아래 줄을 살린다. 없으면 런처가
+	     -XX:-UseCompressedClassPointers 로 피해 간다(JvmSettings.hasExtendedVirtualAddressing).
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
 	<true/>
 	-->
 

@@ -700,5 +700,9 @@ NSString *FlameNativeDiagnostics(void) {
         [NSString stringWithFormat:@"메모리 상한 완화: %@",
             FlameNativeHasEntitlement(@"com.apple.developer.kernel.increased-memory-limit") ? @"있음" : @"없음"],
         [NSString stringWithFormat:@"물리 메모리: %llu MB", NSProcessInfo.processInfo.physicalMemory / 1048576],
+        // 권한이 "있음" 이어도 한도가 실제로 올랐는지는 기기마다 다르다 — OS 가 알려주는 값을 그대로 찍는다.
+        FlameNativeAvailableMemoryMB() < 0 ? @"앱 메모리 한도: 알 수 없음"
+            : [NSString stringWithFormat:@"앱 메모리 한도: %d MB",
+                FlameNativeAvailableMemoryMB() + FlameNativeMemoryFootprintMB()],
     ] componentsJoinedByString:@"\n"];
 }

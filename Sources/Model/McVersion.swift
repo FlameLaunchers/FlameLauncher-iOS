@@ -84,6 +84,11 @@ enum DownloadPhase: Equatable {
     case downloadingLibraries
     case downloadingAssets
     case installingLoader
+    /// 모드팩 파일 자체를 받는 중 — current/total 은 **바이트**다.
+    case downloadingPack
+    case downloadingMods
+    /// 팩 안의 설정·리소스를 푸는 중.
+    case unpacking
     case done
     case error
 }
@@ -108,6 +113,12 @@ struct DownloadProgress: Equatable {
         case .downloadingLibraries: return String(localized: "라이브러리 \(current)/\(total)")
         case .downloadingAssets:    return String(localized: "에셋 \(current)/\(total)")
         case .installingLoader:     return String(localized: "모드 로더 설치 중... \(fileName)")
+        case .downloadingPack:
+            return total > 0
+                ? String(localized: "모드팩 받는 중... \(current / 1_000_000)/\(total / 1_000_000)MB")
+                : String(localized: "모드팩 받는 중...")
+        case .downloadingMods:      return String(localized: "모드 \(current)/\(total)")
+        case .unpacking:            return String(localized: "설정 파일 푸는 중...")
         case .error:                return "❌ " + (error ?? String(localized: "오류"))
         default:                    return ""
         }

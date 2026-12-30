@@ -679,6 +679,10 @@ private struct InstalledPanel: View {
 /// ⚠️ private 이 아니다 — ContentDetailView 도 쓴다.
 struct ProgressRow: View {
     let progress: DownloadProgress
+    /// 여러 단계를 합친 전체 진행률. 없으면 지금 단계의 진행률을 쓴다.
+    var fraction: Double?
+
+    private var shown: Double? { fraction ?? (progress.total > 0 ? progress.fraction : nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -688,14 +692,14 @@ struct ProgressRow: View {
                     .foregroundStyle(progress.phase == .error ? FlameColor.red : FlameColor.textSub)
                     .lineLimit(1)
                 Spacer()
-                if progress.total > 0 {
-                    Text("\(progress.percent)%")
+                if let shown {
+                    Text("\(Int(shown * 100))%")
                         .font(.flame(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(FlameColor.textSub)
                 }
             }
 
-            if progress.total > 0 { PixelProgressBar(fraction: progress.fraction) }
+            if let shown { PixelProgressBar(fraction: shown) }
         }
     }
 }

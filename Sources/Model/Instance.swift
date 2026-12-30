@@ -34,6 +34,8 @@ struct InstanceMeta: Codable, Identifiable, Hashable {
     /// ⚠️ 선택값이다. 안드로이드가 쓴 instance.json 이나 이 필드가 생기기 전에 만든
     ///    인스턴스에는 없다 — 없으면 이름순 뒤로 간다.
     var lastPlayedAt: Date?
+    /// 첫 실행 때 게임에 심을 최대 FPS. nil 이면 전역 설정(FPS 제한 해제)을 따른다.
+    var fpsLimit: Int?
 
     var dir: URL { Paths.instance(id) }
     var iconURL: URL? { iconPath.map { dir.appending(path: $0) } }

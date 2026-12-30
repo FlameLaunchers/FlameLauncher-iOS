@@ -208,7 +208,8 @@ struct JvmSettings: Codable, Equatable {
         mainClass: String,
         javaMajor: Int,
         renderer: Renderer,
-        screenSize: (Int, Int)
+        screenSize: (Int, Int),
+        modCount: Int = 0
     ) -> [String] {
         let cache = Paths.caches.path
         // ⚠️ libraryPath 는 ':' 로 이어진 **목록**일 수 있다(26.2 는 Frameworks341 을 앞에 둔다).
@@ -227,7 +228,7 @@ struct JvmSettings: Codable, Equatable {
             // ⚠️ 저장된 값을 그대로 쓰지 않는다. 천장은 **그때그때의 jetsam 예산**에서
             //    나오는데(기기·다른 앱 상태에 따라 달라진다), 예전에 더 큰 기기 상태에서
             //    고른 값이 그대로 남아 있으면 지금은 반드시 죽는 설정이 된다.
-            "-Xmx\(min(maxHeapMb, JvmSettingsStore.maxHeapCeilingMb))M",
+            "-Xmx\(Self.heapMb(setting: maxHeapMb, modCount: modCount, ceiling: JvmSettingsStore.maxHeapCeilingMb))M",
             "-Xms\(min(minHeapMb, JvmSettingsStore.maxHeapCeilingMb))M",
             "-XX:+UnlockExperimentalVMOptions",
             // 스택 가드 페이지를 무작위로 할당하다 나는 크래시 회피 (PojavLauncher iOS)
@@ -331,6 +332,15 @@ struct JvmSettings: Codable, Equatable {
                 "-XX:G1PeriodicGCInterval=15000",
                 "-XX:+G1PeriodicGCInvokesConcurrent",
             ]
+            if modCount >= Self.heavyPackModCount {
+                args += [
+                    // 같은 글자를 담은 String 들이 바이트 배열 하나를 나눠 쓰게 한다.
+                    // 코블버스는 String 이 700만 개라 이것만으로 수백 MB 가 준다.
+                    "-XX:+UseStringDeduplication",
+                    // 캐시(SoftReference)를 빈 힙 1MB 당 1초씩 붙드는 기본값은 이 힙에서 너무 길다.
+                    "-XX:SoftRefLRUPolicyMSPerMB=100",
+                ]
+            }
         }
 
         // FPS cap 해제 자체는 options.txt 가 하지만, 이 옵션들은 GC pause 가 프레임
@@ -606,6 +616,24 @@ enum JvmSettingsStore {
 }
 
 extension JvmSettings {
+    /// 실제로 쓸 힙. 모드가 100개를 넘는 팩은 설정이 낮아도 `heavyPackHeapMb` 까지 올린다.
+    ///
+    /// ⚠️ 부족해도 OOM 으로 죽지 않는다 — 로딩 막대에서 **멈춘 것처럼** 보인다. 코블버스(모드 138개)를
+    ///    iPhone 15 에서 띄운 실측: 1535 는 첫 리소스 로딩에서, 2304 는 Cobblemon 애니메이션을 읽다가
+    ///    힙이 차서 1초짜리 Full GC 만 끝없이 돌았다.
+    static func heapMb(setting: Int, modCount: Int, ceiling: Int) -> Int {
+        min(modCount >= heavyPackModCount ? max(setting, heavyPackHeapMb) : setting, ceiling)
+    }
+
+    /// 이만큼부터 무거운 팩으로 보고 메모리 절약을 켠다.
+    static let heavyPackModCount = 100
+
+    /// 맥에서 같은 팩·같은 JVM 인자로 잰 살아있는 객체: 아무것도 안 줄이면 로딩 중에만 2.5 GB 를 넘고,
+    /// 절약(`GameLauncher.trimModernFixMemory`, 문자열 중복 제거, IosFsAgent 의 숫자 나눠 쓰기)을 다 켜면
+    /// 월드 안에서 약 2040 MB. 여기에 G1 이 움직일 여유 500 MB 를 더했다.
+    /// 6 GB 아이폰의 천장(메모리 확장 권한이 있을 때 2559)에 맞춰 잘린다.
+    static let heavyPackHeapMb = 2560
+
     /// `com.apple.developer.kernel.extended-virtual-addressing` 권한 유무.
     /// 없으면 JVM 이 압축 클래스 공간을 잡지 못해 부팅 중에 죽는다.
     static let hasExtendedVirtualAddressing: Bool = {

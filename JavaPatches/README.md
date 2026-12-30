@@ -33,3 +33,12 @@ Rococoa → JNA 가 iOS 에서 `NoClassDefFoundError` 로 부팅을 끝낸다(`E
 클래스를 끼우면 `SecurityException: signer information does not match` 가 난다.
 서명이 없는 `java-objc-bridge` 쪽 `Client` · `Proxy` 를 아무 일도 안 하는 스텁으로 가린다.
 LWJGL 3.4.x 스택(`libs341`)에만 들어간다.
+
+## `com/bedrockk/molang` — Cobblemon 애니메이션 숫자 나눠 쓰기
+
+Cobblemon 은 애니메이션 파일의 숫자 하나마다 객체를 새로 만든다. 코블버스에서는 463만 벌이라
+6 GB 아이폰의 힙이 로딩 중에 가득 찬다. `NumberParselet` 만 같은 숫자를 나눠 쓰는 것으로 바꾼다.
+
+다른 패치와 달리 클래스패스로 가리지 않는다. 빌드 스크립트가 `flame_bootstrap.jar` 안에
+`NumberParselet.bin` 으로 넣고, `IosFsAgent` 가 원본의 바이트코드 모양을 확인한 뒤 갈아 끼운다.
+모양이 다르면(모드가 바뀌면) 아무것도 하지 않는다. 나머지 파일은 컴파일용 껍데기다.

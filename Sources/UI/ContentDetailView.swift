@@ -28,6 +28,10 @@ struct ContentDetailView: View {
     /// ⚠️ 파일 확장자로 가리면 안 된다 — 셰이더·리소스팩·맵도 전부 `.zip` 이라
     ///    모드팩으로 오인돼 "modrinth.index.json / manifest.json" 오류로 설치가 막혔다.
     private var isPack: Bool { item.type == .modpack }
+    /// 이 팩의 설치가 진행 중이면 그 상태.
+    private var packJob: PackInstall? {
+        launcher.packInstall.flatMap { $0.itemId == item.id ? $0 : nil }
+    }
 
     var body: some View {
         PixelScreen(item.name) {
@@ -37,7 +41,14 @@ struct ContentDetailView: View {
 
                     if !screenshots.isEmpty { gallery }
 
-                    if progress.isActive {
+                    if let job = packJob {
+                        // 창을 숨겼을 때 — 누르면 다시 연다.
+                        Button { job.isHidden = false } label: {
+                            ProgressRow(progress: job.progress, fraction: job.fraction)
+                                .padding(.vertical, 4).flameTappable()
+                        }
+                        .buttonStyle(.plain)
+                    } else if progress.isActive {
                         ProgressRow(progress: progress).padding(.vertical, 4)
                     }
 
@@ -66,6 +77,7 @@ struct ContentDetailView: View {
 
         }
         .overlay { if isLoading { PixelSpinner(size: 30) } }
+        .overlay { if let job = packJob, !job.isHidden { PackInstallView(job: job) } }
         .task { await load() }
         .onChange(of: targetInstanceId) { _, _ in Task { await reloadFiles() } }
         .onChange(of: showAllVersions) { _, _ in Task { await reloadFiles() } }
@@ -196,7 +208,7 @@ struct ContentDetailView: View {
                     .pixelBox(.slot)
                 }
                 .buttonStyle(.plain)
-                .disabled(progress.isActive)
+                .disabled(progress.isActive || launcher.packInstall != nil)
             }
         }
         .padding(14)
@@ -240,12 +252,16 @@ struct ContentDetailView: View {
         // ⚠️ 전역(launcher.progress)에도 같이 올린다. 예전에는 이 화면의 @State 에만
         //    담았는데, 설치 중에 목록으로 돌아가거나 화면을 닫으면 **진척도가 통째로
         //    사라졌다.** 모드 로더 설치는 몇 분씩 걸려서 그동안 멈춘 것과 구분이 안 된다.
-        let installer = ContentInstaller { p in
+        let job = isPack ? PackInstall(itemId: item.id, name: item.name) : nil
+        launcher.packInstall = job
+        defer { if job != nil { launcher.packInstall = nil } }
+        let installer = ContentInstaller(onProgress: { p in
             Task { @MainActor in
                 progress = p
                 launcher.progress = p
+                job?.update(p)
             }
-        }
+        }, tuning: { await job?.tuning })
         do {
             if isPack {
                 let meta = try await installer.installModpack(

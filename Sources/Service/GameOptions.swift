@@ -18,6 +18,7 @@ enum PerfTier {
     ///
     ///  - renderDistance        : 청크 렌더 거리 (가장 무거운 항목)
     ///  - simulationDistance    : 시뮬레이션 거리 (엔티티/틱 부하) — 1.18+
+    ///    ⚠️ 5 보다 낮추면 안 된다. 게임이 범위 밖이라며 버리고 **기본값 12** 로 돌아간다.
     ///  - graphicsMode          : 0=Fast, 1=Fancy, 2=Fabulous
     ///  - entityDistanceScaling : 엔티티 렌더 비율
     ///  - particles             : 0=All, 1=Decreased, 2=Minimal
@@ -36,12 +37,12 @@ enum PerfTier {
             "biomeBlendRadius": "1", "renderClouds": "false",
         ]
         case .heavy: return [
-            "renderDistance": "5", "simulationDistance": "4", "graphicsMode": "0",
+            "renderDistance": "5", "simulationDistance": "5", "graphicsMode": "0",
             "entityDistanceScaling": "0.5", "particles": "2", "ao": "0",
             "biomeBlendRadius": "0", "renderClouds": "false",
         ]
         case .extreme: return [
-            "renderDistance": "4", "simulationDistance": "4", "graphicsMode": "0",
+            "renderDistance": "4", "simulationDistance": "5", "graphicsMode": "0",
             "entityDistanceScaling": "0.5", "particles": "2", "ao": "0",
             "biomeBlendRadius": "0", "renderClouds": "false",
             "fancyGraphics": "false",   // 일부 레거시 버전은 graphicsMode 대신 이 키를 쓴다
@@ -61,7 +62,7 @@ enum GameOptions {
     @discardableResult
     static func sync(
         file: URL, settings: JvmSettings, modCount: Int, versionId: String,
-        hudScale: Int, preferOpenGL: Bool = false
+        hudScale: Int, preferOpenGL: Bool = false, fpsLimit: Int? = nil
     ) -> Int {
         var lines = (try? String(contentsOf: file, encoding: .utf8))?
             .components(separatedBy: .newlines)
@@ -87,7 +88,7 @@ enum GameOptions {
         let tier = PerfTier.from(modCount: modCount)
 
         if isFirstLaunch {
-            upsert("maxFps", settings.unlockFps ? "260" : "120")
+            upsert("maxFps", fpsLimit.map(String.init) ?? (settings.unlockFps ? "260" : "120"))
             upsert("enableVsync", settings.unlockFps ? "false" : "true")
             upsert("renderDistance", String(modCount > 0 ? 2 : settings.renderDistance))
             upsert("graphicsMode", String(settings.graphicsMode))
@@ -141,6 +142,24 @@ enum GameOptions {
 
         try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
         return currentInt("guiScale") ?? 0
+    }
+
+    /// 셰이더를 **꺼 둔다**(셰이더팩은 그대로라 게임 안에서 다시 켤 수 있다).
+    ///
+    /// 코블버스처럼 켜진 채로 배포되는 팩이 있다. 폰에서는 그게 프레임을 가장 많이 먹는다.
+    static func disableShaders(instanceDir: URL) {
+        let jars = (try? FileManager.default.contentsOfDirectory(
+            atPath: instanceDir.appending(path: "mods").path)) ?? []
+        for mod in ["iris", "oculus"] {
+            let file = instanceDir.appending(path: "config/\(mod).properties")
+            let text = try? String(contentsOf: file, encoding: .utf8)
+            guard text != nil || jars.contains(where: { $0.lowercased().hasPrefix(mod) }) else { continue }
+            var lines = (text ?? "").components(separatedBy: .newlines)
+                .filter { !$0.isEmpty && !$0.hasPrefix("enableShaders=") }
+            lines.append("enableShaders=false")
+            Paths.ensureDir(file.deletingLastPathComponent())
+            try? lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
     }
 
     /// Iris 셰이더 그림자 렌더 거리 최소화. options.txt 와 같이 최초 1회만 적용.

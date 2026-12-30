@@ -77,7 +77,7 @@
 "낮출수록 FPS가 오르고 화면은 약간 흐려집니다. HUD 크기는 배율에 " = "Lower means more FPS and a slightly softer picture. HUD size does not scale ";
 "낮출수록 프레임버퍼가 작아져 FPS가 오르고 메모리도 덜 씁니다 (화면은 약간 흐려집니다)" = "Lower means a smaller framebuffer: more FPS and less memory (the picture gets a little softer)";
 "낮출수록 프레임버퍼가 작아져 FPS가 오르고 화면은 약간 흐려집니다.\n" = "Lower means a smaller framebuffer: more FPS and a slightly softer picture.\n";
-"너무 높이면 iOS가 앱을 강제 종료합니다. 모드팩이 아니면 2048MB 정도면 충분해요." = "Set it too high and iOS kills the app. Around 2048MB is plenty unless you run modpacks.";
+"너무 높이면 iOS가 앱을 강제 종료합니다. 모드가 100개 넘는 팩은 기기 한도 안에서 2560MB까지 자동으로 올려서 실행해요." = "Set it too high and iOS kills the app. Packs with 100+ mods are automatically raised to up to 2560MB, within what the device allows.";
 "네이티브" = "Native";
 "네트워크를 확인하고 다시 시도해 주세요." = "Check the network and try again.";
 "다시 보지 않기" = "Do not show again";
@@ -313,3 +313,14 @@
 "키우기" = "Larger";
 "되돌리기" = "Reset";
 "지금 배치가 지워지고 처음 배치로 돌아갑니다." = "Your current layout is replaced with the default one.";
+"모드팩 받는 중... %lld/%lldMB" = "Downloading modpack... %lld/%lldMB";
+"모드팩 받는 중..." = "Downloading modpack...";
+"모드 %lld/%lld" = "Mods %lld/%lld";
+"설정 파일 푸는 중..." = "Unpacking settings...";
+"모드팩 설치 중" = "Installing modpack";
+"셰이더 끄기" = "Turn shaders off";
+"폰에서 프레임을 가장 많이 먹는 기능이에요" = "Shaders cost the most frames on a phone";
+"FPS 30 고정" = "Lock to 30 FPS";
+"발열과 끊김을 줄입니다" = "Less heat, less stutter";
+"설치가 끝날 때 적용됩니다. 나중에 게임 안에서 바꿀 수 있어요." = "Applied when the install finishes. You can change both later in the game.";
+"숨기고 계속 설치" = "Hide and keep installing";

@@ -20,6 +20,8 @@ final class LauncherModel {
 
     // ── 설치/실행 ──
     var progress = DownloadProgress()
+    /// 지금 설치 중인 모드팩. 화면을 나갔다 와도 설치 창이 이어지도록 여기 둔다.
+    var packInstall: PackInstall?
     /// 실행 중인 인스턴스. non-nil 이면 게임 화면이 전체 화면으로 덮인다.
     var runningInstance: InstanceMeta?
     /// "실행 준비 중" 모달에 표시할 인스턴스.

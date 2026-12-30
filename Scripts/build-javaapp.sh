@@ -224,6 +224,11 @@ cat > "$WORK/agent-manifest.txt" <<'MANIFEST'
 Premain-Class: kr.co.donghyun.flame.IosFsAgent
 Can-Retransform-Classes: true
 MANIFEST
+# Cobblemon 숫자 파서의 교체본. 클래스패스에서 원본을 가리지 않도록 .bin 으로 넣고 에이전트가 읽는다.
+mkdir -p "$WORK/molang"
+"$BOOTJDK/javac" -d "$WORK/molang" $(find "$ROOT/JavaPatches/com/bedrockk" -name '*.java')
+cp "$WORK/molang/com/bedrockk/molang/parser/parselet/NumberParselet.class" \
+   "$WORK/flame/kr/co/donghyun/flame/NumberParselet.bin"
 "$BOOTJDK/jar" -cfm "$BUILD/flame_bootstrap.jar" "$WORK/agent-manifest.txt" -C "$WORK/flame" .
 
 echo "▸ text2speech 스텁 보강"

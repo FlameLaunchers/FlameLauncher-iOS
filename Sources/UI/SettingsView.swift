@@ -236,7 +236,7 @@ struct SettingsView: View {
                 range: 512...Double(ceiling), step: 128,
                 valueLabel: "\(settings.maxHeapMb)MB",
                 // iOS 는 앱당 메모리 상한이 물리 메모리보다 훨씬 낮고 넘으면 경고 없이 죽는다.
-                note: String(localized: "너무 높이면 iOS가 앱을 강제 종료합니다. 모드팩이 아니면 2048MB 정도면 충분해요.")
+                note: String(localized: "너무 높이면 iOS가 앱을 강제 종료합니다. 모드가 100개 넘는 팩은 기기 한도 안에서 2560MB까지 자동으로 올려서 실행해요.")
             )
             toggleRow(.recycle, String(localized: "G1 GC 사용"), String(localized: "일시 정지가 짧은 GC. 대부분 켜두는 게 좋습니다"),
                       isOn: $settings.useG1GC)
