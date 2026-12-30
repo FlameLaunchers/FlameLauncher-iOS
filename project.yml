@@ -14,8 +14,8 @@ settings:
     #    시뮬레이터는 arm64 라 UI 작업에는 지장이 없다.
     ARCHS: arm64
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "4"
     # 개인 Apple ID 팀. AltStore 가 갱신을 맡을 수 있고, 사이드로드 서명과 일관된다.
     DEVELOPMENT_TEAM: H3YJYXT6VK
     CODE_SIGN_STYLE: Automatic
